@@ -6,6 +6,8 @@ import {
   NODE_H,
   NODE_W,
   ROW_H,
+  countEdgeCrossings,
+  familyGroups,
   layout,
   type PositionedNode,
 } from "./layout";
@@ -306,5 +308,117 @@ describe("multi-partner layout regressions", () => {
     const xs = positioned.map((p) => p.x).sort((a, b) => a - b);
     expect(new Set(xs).size).toBe(xs.length);
     xs.forEach((x, i) => expect(x).toBe(i * COL_W));
+  });
+});
+
+describe("countEdgeCrossings", () => {
+  // Two parent-child segments that form an X cross exactly once; a node
+  // below its own parent does not. Positions are plain {x, y} rects.
+  const pos = (x: number, y: number) => ({ x, y });
+
+  it("counts one crossing for an X of two parent-child segments", () => {
+    // P1 (left) is the parent of C1 (right); P2 (right) the parent of C2
+    // (left): the two segments cross in the middle.
+    const positions = new Map([
+      ["P1", pos(0, 0)],
+      ["P2", pos(COL_W, 0)],
+      ["C1", pos(COL_W, ROW_H)],
+      ["C2", pos(0, ROW_H)],
+    ]);
+    const edges: KinshipEdge[] = [
+      { from: "C1", to: "P1", kind: "parent" },
+      { from: "C2", to: "P2", kind: "parent" },
+    ];
+    expect(countEdgeCrossings(positions, edges)).toBe(1);
+  });
+
+  it("counts zero for parallel segments and ignores spouse edges", () => {
+    const positions = new Map([
+      ["P1", pos(0, 0)],
+      ["P2", pos(COL_W, 0)],
+      ["C1", pos(0, ROW_H)],
+      ["C2", pos(COL_W, ROW_H)],
+    ]);
+    const edges: KinshipEdge[] = [
+      { from: "C1", to: "P1", kind: "parent" },
+      { from: "C2", to: "P2", kind: "parent" },
+      { from: "P1", to: "P2", kind: "spouse" },
+    ];
+    expect(countEdgeCrossings(positions, edges)).toBe(0);
+  });
+});
+
+describe("family-group crossing budget", () => {
+  // cousinParentsData: GP couple (GP1/GP2) above cousin-parents F/M. Both
+  // grandparents connect to both cousin-parents, so the four GP->parent
+  // segments contain exactly one X (A1->GP2 crossing A2->GP1); every other
+  // segment is vertical or fans from a shared endpoint. Hand-computed
+  // expected: 1. The two-pass layout must stay at or below that budget.
+  it("lays out the cousin sample within its hand-computed crossing budget", () => {
+    const { nodes, edges } = buildKinship(cousinParentsData(), "R");
+    const positioned = layout(nodes, edges);
+    assertNoOverlaps(positioned);
+    const positions = new Map(
+      positioned.map((p) => [p.node.id, { x: p.x, y: p.y }]),
+    );
+    expect(countEdgeCrossings(positions, edges)).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("familyGroups", () => {
+  // Two spouse units built directly (buildKinship would drop unrelated
+  // people): couple A+B with child C, and childless couple D+E.
+  function twoCouples(): { nodes: KinshipNode[]; edges: KinshipEdge[] } {
+    const mk = (id: string, generation: number): KinshipNode => ({
+      id,
+      person: person(id),
+      generation,
+      role: "spouse",
+    });
+    const nodes = [mk("A", 0), mk("B", 0), mk("C", 1), mk("D", 0), mk("E", 0)];
+    const edges: KinshipEdge[] = [
+      { from: "A", to: "B", kind: "spouse" },
+      { from: "C", to: "A", kind: "parent" },
+      { from: "C", to: "B", kind: "parent" },
+      { from: "D", to: "E", kind: "spouse" },
+    ];
+    return { nodes, edges };
+  }
+
+  it("draws one hull per spouse unit, including its children", () => {
+    const { nodes, edges } = twoCouples();
+    const positioned = layout(nodes, edges);
+    const groups = familyGroups(positioned, edges);
+    expect(groups).toHaveLength(2);
+    // The A+B hull spans the couple and their placed child C.
+    const ab = groups.find(
+      (g) => g.ids.includes("A") && g.ids.includes("B") && g.ids.includes("C"),
+    );
+    expect(ab).toBeDefined();
+    const posOf = new Map(positioned.map((p) => [p.node.id, p]));
+    // Hull bounding box covers every member node.
+    for (const id of ["A", "B", "C"]) {
+      const p = posOf.get(id)!;
+      expect(ab!.x).toBeLessThanOrEqual(p.x);
+      expect(ab!.y).toBeLessThanOrEqual(p.y);
+      expect(ab!.x + ab!.width).toBeGreaterThanOrEqual(p.x + NODE_W);
+      expect(ab!.y + ab!.height).toBeGreaterThanOrEqual(p.y + NODE_H);
+    }
+  });
+
+  it("gives a childless couple a hull around the couple alone", () => {
+    const { nodes, edges } = twoCouples();
+    const positioned = layout(nodes, edges);
+    const groups = familyGroups(positioned, edges);
+    const de = groups.find((g) => g.ids.includes("D") && g.ids.includes("E"));
+    expect(de).toBeDefined();
+    // Only the two spouses, no children pulled in.
+    expect(de!.ids.slice().sort()).toEqual(["D", "E"]);
+    const posOf = new Map(positioned.map((p) => [p.node.id, p]));
+    const d = posOf.get("D")!;
+    const e = posOf.get("E")!;
+    expect(de!.y).toBe(Math.min(d.y, e.y) - 16);
+    // Hull height is one node row plus padding (no children row).
+    expect(de!.height).toBe(NODE_H + 32);
   });
 });

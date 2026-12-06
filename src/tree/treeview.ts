@@ -1,5 +1,12 @@
 import type { KinshipDiagram, KinshipRole } from "./kinship";
-import { GAP_X, NODE_H, NODE_W, layout, type PositionedNode } from "./layout";
+import {
+  GAP_X,
+  NODE_H,
+  NODE_W,
+  familyGroups,
+  layout,
+  type PositionedNode,
+} from "./layout";
 
 export interface Transform {
   x: number;
@@ -242,7 +249,24 @@ export function renderTree(
   }
   applyTransform();
 
-  // Parent-child lines first, so nodes draw on top.
+  // Family-group hulls first: soft rounded rectangles behind each spouse
+  // unit and its children, tinted apart from the node fills.
+  for (const group of familyGroups(positioned, diagram.edges)) {
+    viewport.append(
+      el("rect", {
+        x: String(group.x),
+        y: String(group.y),
+        width: String(group.width),
+        height: String(group.height),
+        rx: "18",
+        fill: "#e8f0f7",
+        stroke: "#c3d5e4",
+        "stroke-width": "1",
+      }),
+    );
+  }
+
+  // Parent-child lines next, so nodes draw on top.
   for (const edge of diagram.edges) {
     if (edge.kind !== "parent") continue;
     const parent = byId.get(edge.to);
@@ -450,9 +474,10 @@ export function renderTree(
       "text",
       {
         x: String(NODE_W / 2),
-        y: "24",
+        y: "32",
         "text-anchor": "middle",
-        "font-size": "13",
+        "font-size": "14",
+        "font-weight": "600",
       },
     );
     name.textContent = p.node.person.name || p.node.id;
@@ -462,9 +487,9 @@ export function renderTree(
         "text",
         {
           x: String(NODE_W / 2),
-          y: "44",
+          y: "56",
           "text-anchor": "middle",
-          "font-size": "11",
+          "font-size": "13",
           fill: "#5d564d",
         },
       );
