@@ -5,6 +5,7 @@ import {
   COL_W,
   NODE_H,
   NODE_W,
+  ROW_H,
   layout,
   resolveX,
   type PositionedNode,
@@ -155,6 +156,110 @@ describe("layout", () => {
     expect(gpMid).toBeCloseTo(fmMid, 6);
     // And sits above them.
     expect(byId.get("GP1")!.y).toBeLessThan(byId.get("F")!.y);
+  });
+});
+
+// Root R with two partners S1 and S2, no children.
+function twoPartnersData(): GedcomData {
+  return makeData(
+    [
+      person("R", { familiesAsSpouse: ["FAM_R1", "FAM_R2"] }),
+      person("S1", { familiesAsSpouse: ["FAM_R1"] }),
+      person("S2", { familiesAsSpouse: ["FAM_R2"] }),
+    ],
+    [
+      family("FAM_R1", { husbandId: "R", wifeId: "S1" }),
+      family("FAM_R2", { husbandId: "R", wifeId: "S2" }),
+    ],
+  );
+}
+
+// Root R with partners S1 and S2; C1 is the child of R+S1, C2 of R+S2.
+function twoPartnerFamiliesData(): GedcomData {
+  return makeData(
+    [
+      person("R", { familiesAsSpouse: ["FAM_R1", "FAM_R2"] }),
+      person("S1", { familiesAsSpouse: ["FAM_R1"] }),
+      person("S2", { familiesAsSpouse: ["FAM_R2"] }),
+      person("C1", { familyAsChild: "FAM_R1" }),
+      person("C2", { familyAsChild: "FAM_R2" }),
+    ],
+    [
+      family("FAM_R1", { husbandId: "R", wifeId: "S1", childIds: ["C1"] }),
+      family("FAM_R2", { husbandId: "R", wifeId: "S2", childIds: ["C2"] }),
+    ],
+  );
+}
+
+// Root R with three partners S1, S2, S3.
+function threePartnersData(): GedcomData {
+  return makeData(
+    [
+      person("R", {
+        familiesAsSpouse: ["FAM_R1", "FAM_R2", "FAM_R3"],
+      }),
+      person("S1", { familiesAsSpouse: ["FAM_R1"] }),
+      person("S2", { familiesAsSpouse: ["FAM_R2"] }),
+      person("S3", { familiesAsSpouse: ["FAM_R3"] }),
+    ],
+    [
+      family("FAM_R1", { husbandId: "R", wifeId: "S1" }),
+      family("FAM_R2", { husbandId: "R", wifeId: "S2" }),
+      family("FAM_R3", { husbandId: "R", wifeId: "S3" }),
+    ],
+  );
+}
+
+describe("multi-partner layout", () => {
+  it("places both partners of the root adjacent, with no overlaps", () => {
+    const { nodes, edges } = buildKinship(twoPartnersData(), "R");
+    const positioned = layout(nodes, edges);
+    assertNoOverlaps(positioned);
+    const byId = new Map(positioned.map((p) => [p.node.id, p]));
+    const pr = byId.get("R")!;
+    const ps1 = byId.get("S1")!;
+    const ps2 = byId.get("S2")!;
+    // All on one row, each partner directly beside the root.
+    expect(ps1.y).toBe(pr.y);
+    expect(ps2.y).toBe(pr.y);
+    expect(Math.abs(ps1.x - pr.x)).toBe(COL_W);
+    expect(Math.abs(ps2.x - pr.x)).toBe(COL_W);
+    // Partners sit either side of the hub in spouse-edge order.
+    expect(ps1.x).toBeLessThan(pr.x);
+    expect(pr.x).toBeLessThan(ps2.x);
+    // Both spouse edges survive into the diagram.
+    const spouseEdges = edges.filter(
+      (e) => e.kind === "spouse" && (e.from === "R" || e.to === "R"),
+    );
+    expect(spouseEdges).toHaveLength(2);
+  });
+
+  it("places children under the couple they belong to", () => {
+    const { nodes, edges } = buildKinship(twoPartnerFamiliesData(), "R");
+    const positioned = layout(nodes, edges);
+    assertNoOverlaps(positioned);
+    const byId = new Map(positioned.map((p) => [p.node.id, p]));
+    const center = (id: string) => byId.get(id)!.x + NODE_W / 2;
+    // Children sit one row below the partners.
+    expect(byId.get("C1")!.y).toBe(byId.get("R")!.y + ROW_H);
+    expect(byId.get("C2")!.y).toBe(byId.get("R")!.y + ROW_H);
+    // C1 (child of R+S1) is centered under that couple, C2 under R+S2.
+    expect(center("C1")).toBe((center("S1") + center("R")) / 2);
+    expect(center("C2")).toBe((center("R") + center("S2")) / 2);
+    expect(edges.filter((e) => e.kind === "spouse")).toHaveLength(2);
+  });
+
+  it("handles three partners without overlaps and deterministically", () => {
+    const { nodes, edges } = buildKinship(threePartnersData(), "R");
+    const positioned = layout(nodes, edges);
+    assertNoOverlaps(positioned);
+    expect(positioned).toEqual(layout(nodes, edges));
+    const byId = new Map(positioned.map((p) => [p.node.id, p]));
+    // Every partner shares the root's row and sits beside the partner block.
+    for (const id of ["S1", "S2", "S3"]) {
+      expect(byId.get(id)!.y).toBe(byId.get("R")!.y);
+    }
+    expect(edges.filter((e) => e.kind === "spouse")).toHaveLength(3);
   });
 });
 
