@@ -146,5 +146,20 @@ export function parseGedcom(text: string): GedcomData {
     // All other record types are ignored.
   }
 
+  // Backfill reciprocal links: some exporters list HUSB/WIFE/CHID in the FAM
+  // record but omit the FAMS/FAMC tags on the individuals.
+  for (const fam of Object.values(families)) {
+    for (const spouseId of [fam.husbandId, fam.wifeId]) {
+      const spouse = individuals[spouseId];
+      if (spouse && !spouse.familiesAsSpouse.includes(fam.id)) {
+        spouse.familiesAsSpouse.push(fam.id);
+      }
+    }
+    for (const childId of fam.childIds) {
+      const child = individuals[childId];
+      if (child && !child.familyAsChild) child.familyAsChild = fam.id;
+    }
+  }
+
   return { individuals, families };
 }

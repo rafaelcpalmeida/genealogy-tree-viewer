@@ -27,6 +27,9 @@ fileInput.addEventListener("change", async () => {
   if (!file) return;
 
   gedcom = parseGedcom(await file.text());
+  // Clear stale diagrams from a previously loaded file.
+  treeEl.textContent = "";
+  personPanel.textContent = "";
   tabTreeBtn.disabled = false;
   const groups = groupPlaces(collectPlaces(gedcom));
 
@@ -190,12 +193,12 @@ function detailList(items: string[]): HTMLElement {
 }
 
 function renderList(
-  listEl: HTMLElement,
+  placesList: HTMLElement,
   places: MapPlace[],
 ): void {
-  listEl.textContent = "";
+  placesList.textContent = "";
   if (places.length === 0) {
-    listEl.append(statusLine("No places found in this file.", undefined));
+    placesList.append(statusLine("No places found in this file.", undefined));
     return;
   }
   for (const place of places) {
@@ -203,7 +206,7 @@ function renderList(
     const status = place.latLon
       ? `resolved (${place.latLon.lat.toFixed(4)}, ${place.latLon.lon.toFixed(4)})`
       : "unresolved";
-    listEl.append(
+    placesList.append(
       statusLine(`${place.place} — ${count} ${count === 1 ? "occurrence" : "occurrences"}`, place.latLon ? "ok" : "warn", status),
     );
   }

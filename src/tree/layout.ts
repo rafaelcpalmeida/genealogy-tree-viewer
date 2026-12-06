@@ -68,6 +68,9 @@ export function layout(
   const generations = [...rows.keys()].sort((a, b) => b - a);
   for (const gen of generations) {
     // Pair spouses into units (first-come-first-served by row order).
+    // shortcut: spouses pair 1:1, so a person with two partners pairs with
+    // one and the other spouse edge crosses; upgrade to a multi-partner
+    // layout (spouse stacks) if multi-partner families matter.
     const used = new Set<string>();
     const units: KinshipNode[][] = [];
     for (const n of rows.get(gen)!) {
