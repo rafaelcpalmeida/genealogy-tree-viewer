@@ -32,6 +32,16 @@ npm test
 npm run build
 ```
 
+## End-to-end tests
+
+Playwright drives the built app in Chromium. Nominatim and tile requests
+are intercepted, so the suite makes no external network calls.
+
+```sh
+npx playwright install chromium   # once, downloads the Chromium build
+npm run test:e2e
+```
+
 ## Deploy
 
 The app is a static Vite build. Every push to `master` runs the
