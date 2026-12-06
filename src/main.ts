@@ -53,6 +53,9 @@ async function loadGedcom(text: string): Promise<void> {
   const fixes = loadPlaceFixes();
   const places: MapPlace[] = [];
   for (const group of groups) {
+    // Demo geocoding yields to user loads: once a newer load took over,
+    // stop issuing requests so demo places never queue ahead of real data.
+    if (load !== loadCount) break;
     const manual = fixes[group.place];
     places.push({
       place: group.place,
@@ -71,8 +74,9 @@ fileInput.addEventListener("change", async () => {
   const file = fileInput.files?.[0];
   if (!file) return;
 
-  demoNotice.hidden = true;
   await loadGedcom(decodeGedcom(await file.arrayBuffer()));
+  // Hide the notice only once the user file actually loaded.
+  demoNotice.hidden = true;
 });
 
 // Built-in demo tree: show a visualization before the user picks a file.
