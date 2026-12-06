@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Family, GedcomData, Individual } from "../gedcom";
+import { parseGedcom } from "../gedcom";
+import { demoGed } from "../demo";
 import { buildKinship, type KinshipNode } from "./kinship";
 
 function person(id: string, extra: Partial<Individual> = {}): Individual {
@@ -77,7 +79,8 @@ describe("buildKinship", () => {
     );
     const { nodes } = buildKinship(data, "R");
     expect(nodeOf(nodes, "C1").generation).toBe(1);
-    expect(nodeOf(nodes, "C1").role).toBe("descendant");
+    // C1 has a partner in the diagram, so the spouse role wins.
+    expect(nodeOf(nodes, "C1").role).toBe("spouse");
     expect(nodeOf(nodes, "G1").generation).toBe(2);
     expect(nodeOf(nodes, "G1").role).toBe("descendant");
   });
@@ -135,6 +138,50 @@ describe("buildKinship", () => {
     const { nodes, edges } = buildKinship(data, "NOPE");
     expect(nodes).toEqual([]);
     expect(edges).toEqual([]);
+  });
+});
+
+describe("buildKinship spouse role priority", () => {
+  it("gives blood-relative couples the spouse role (demo GEDCOM)", () => {
+    // I33 and I34 are the parents of root I36 and each other's partners.
+    const { nodes } = buildKinship(parseGedcom(demoGed), "I36");
+    expect(nodeOf(nodes, "I36").role).toBe("root");
+    expect(nodeOf(nodes, "I33").role).toBe("spouse");
+    expect(nodeOf(nodes, "I34").role).toBe("spouse");
+  });
+
+  it("keeps an ancestor without a partner in the diagram as ancestor", () => {
+    // P1 is a parent of R with no spouse anywhere in the data.
+    const data = makeData(
+      [
+        person("R", { familyAsChild: "FAM_R" }),
+        person("P1"),
+      ],
+      [family("FAM_R", { husbandId: "P1", childIds: ["R"] })],
+    );
+    const { nodes } = buildKinship(data, "R");
+    expect(nodeOf(nodes, "P1").role).toBe("ancestor");
+  });
+
+  it("gives a sibling with a partner the spouse role", () => {
+    const data = makeData(
+      [
+        person("R", { familyAsChild: "FAM_R" }),
+        person("SIB", { familyAsChild: "FAM_R", familiesAsSpouse: ["FAM_S"] }),
+        person("SP", { familiesAsSpouse: ["FAM_S"] }),
+        person("P1"),
+        person("P2"),
+      ],
+      [
+        family("FAM_R", { husbandId: "P1", wifeId: "P2", childIds: ["R", "SIB"] }),
+        family("FAM_S", { husbandId: "SIB", wifeId: "SP", childIds: [] }),
+      ],
+    );
+    const { nodes, edges } = buildKinship(data, "R");
+    expect(nodeOf(nodes, "SIB").role).toBe("spouse");
+    expect(nodeOf(nodes, "SIB").generation).toBe(0);
+    expect(nodeOf(nodes, "SP").role).toBe("spouse");
+    expect(edges).toContainEqual({ from: "SIB", to: "SP", kind: "spouse" });
   });
 });
 
