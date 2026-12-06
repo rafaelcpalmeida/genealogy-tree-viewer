@@ -15,14 +15,14 @@ function jsonResponse(body: unknown, status = 200) {
 describe("geocodePlace", () => {
   it("returns lat/lon from the first result", async () => {
     const fetchFn = vi.fn(
-      async (..._args: Parameters<typeof fetch>) =>
+      async () =>
         jsonResponse([{ lat: "51.5074", lon: "-0.1278" }, { lat: "1", lon: "2" }]),
     );
     const result = await geocodePlace("Unique Place Success 1", fetchFn);
     expect(result).toEqual({ lat: 51.5074, lon: -0.1278 });
     expect(fetchFn).toHaveBeenCalledTimes(1);
-    expect(fetchFn.mock.calls[0][0]).toContain(
-      "q=Unique%20Place%20Success%201",
+    expect(fetchFn).toHaveBeenCalledWith(
+      expect.stringContaining("q=Unique%20Place%20Success%201"),
     );
   });
 

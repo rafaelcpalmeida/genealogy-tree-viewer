@@ -42,6 +42,17 @@ npx playwright install chromium   # once, downloads the Chromium build
 npm run test:e2e
 ```
 
+## CI/CD
+
+`.github/workflows/main.yml` runs on every push to any branch: it lints,
+tests, and builds the app, then runs the Playwright end-to-end suite in
+Chromium.
+
+On `master`, a release job bumps the version from the commit-message
+prefix (`fix/` → patch, `feature/` → minor, `breaking-change/` → major),
+generates a changelog from the git log, and cuts a GitHub release.
+Commits without a recognized prefix skip the bump.
+
 ## Deploy
 
 The app is a static Vite build. Every push to `master` runs the
