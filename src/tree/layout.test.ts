@@ -8,6 +8,7 @@ import {
   NODE_W,
   ROW_H,
   countEdgeCrossings,
+  familyBusPlan,
   familyGroups,
   layout,
   type PositionedNode,
@@ -464,5 +465,109 @@ describe("familyGroups", () => {
     expect(de!.y).toBe(Math.min(d.y, e.y) - 16);
     // Hull height is one node row plus padding (no children row).
     expect(de!.height).toBe(NODE_H + 32);
+  });
+});
+describe("familyBusPlan", () => {
+  const mk = (id: string, generation: number): KinshipNode => ({
+    id,
+    person: person(id),
+    generation,
+    role: "spouse",
+  });
+
+  it("routes a couple's children through one bus with two drops", () => {
+    const nodes = [mk("A", 0), mk("B", 0), mk("C1", 1), mk("C2", 1)];
+    const edges: KinshipEdge[] = [
+      { from: "A", to: "B", kind: "spouse" },
+      { from: "C1", to: "A", kind: "parent" },
+      { from: "C1", to: "B", kind: "parent" },
+      { from: "C2", to: "A", kind: "parent" },
+      { from: "C2", to: "B", kind: "parent" },
+    ];
+    const positioned = layout(nodes, edges);
+    const posOf = new Map(positioned.map((p) => [p.node.id, p]));
+    const plan = familyBusPlan(positioned, edges);
+    expect(plan.direct).toEqual([]);
+    expect(plan.buses).toHaveLength(1);
+    const bus = plan.buses[0];
+    const a = posOf.get("A")!;
+    const b = posOf.get("B")!;
+    const c1 = posOf.get("C1")!;
+    const c2 = posOf.get("C2")!;
+    // Stub from the couple's midpoint down from the parents' row bottom.
+    expect(bus.stubX).toBe((a.x + b.x) / 2 + NODE_W / 2);
+    expect(bus.stubY).toBe(a.y + NODE_H);
+    // Bus at the vertical midpoint between rows, spanning the child centers.
+    expect(bus.busY).toBe((a.y + NODE_H + c1.y) / 2);
+    expect(bus.busMinX).toBe(Math.min(c1.x, c2.x) + NODE_W / 2);
+    expect(bus.busMaxX).toBe(Math.max(c1.x, c2.x) + NODE_W / 2);
+    // One drop to each child's top center.
+    expect(bus.drops).toEqual([
+      { x: c1.x + NODE_W / 2, toY: c1.y },
+      { x: c2.x + NODE_W / 2, toY: c2.y },
+    ]);
+  });
+
+  it("gives an aligned single-parent child a direct line", () => {
+    const nodes = [mk("P", 0), mk("K", 1)];
+    const edges: KinshipEdge[] = [{ from: "K", to: "P", kind: "parent" }];
+    const positioned = layout(nodes, edges);
+    const posOf = new Map(positioned.map((p) => [p.node.id, p]));
+    const plan = familyBusPlan(positioned, edges);
+    expect(plan.buses).toEqual([]);
+    expect(plan.direct).toEqual([
+      {
+        x: posOf.get("K")!.x + NODE_W / 2,
+        fromY: posOf.get("P")!.y + NODE_H,
+        toY: posOf.get("K")!.y,
+      },
+    ]);
+  });
+
+  it("bus-routes an unaligned single-parent child at the parent's x", () => {
+    // S marries C in generation 1; S has placed parents, C has only P.
+    // The layout anchors the unit under S's parents, so C is not aligned
+    // under P and must route via a bus at P's x.
+    const nodes = [
+      mk("SP1", 0),
+      mk("SP2", 0),
+      mk("P", 0),
+      mk("S", 1),
+      mk("C", 1),
+    ];
+    const edges: KinshipEdge[] = [
+      { from: "S", to: "SP1", kind: "parent" },
+      { from: "S", to: "SP2", kind: "parent" },
+      { from: "C", to: "P", kind: "parent" },
+      { from: "S", to: "C", kind: "spouse" },
+    ];
+    const positioned = layout(nodes, edges);
+    const posOf = new Map(positioned.map((p) => [p.node.id, p]));
+    const plan = familyBusPlan(positioned, edges);
+    expect(plan.direct).toEqual([]);
+    // Two buses: S's own parents route to S, and unaligned C routes from P.
+    expect(plan.buses).toHaveLength(2);
+    const p = posOf.get("P")!;
+    const c = posOf.get("C")!;
+    const bus = plan.buses.find(
+      (b) => b.stubX === p.x + NODE_W / 2 && b.drops.length === 1,
+    )!;
+    const pc = p.x + NODE_W / 2;
+    const cc = c.x + NODE_W / 2;
+    expect(pc).not.toBe(cc);
+    expect(bus.stubX).toBe(pc);
+    expect(bus.stubY).toBe(p.y + NODE_H);
+    expect(bus.busMinX).toBe(Math.min(pc, cc));
+    expect(bus.busMaxX).toBe(Math.max(pc, cc));
+    expect(bus.drops).toEqual([{ x: cc, toY: c.y }]);
+  });
+
+  it("leaves childless couples unrouted", () => {
+    const nodes = [mk("D", 0), mk("E", 0)];
+    const edges: KinshipEdge[] = [{ from: "D", to: "E", kind: "spouse" }];
+    const positioned = layout(nodes, edges);
+    const plan = familyBusPlan(positioned, edges);
+    expect(plan.direct).toEqual([]);
+    expect(plan.buses).toEqual([]);
   });
 });

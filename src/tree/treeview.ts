@@ -3,6 +3,7 @@ import {
   GAP_X,
   NODE_H,
   NODE_W,
+  familyBusPlan,
   familyGroups,
   layout,
 } from "./layout";
@@ -293,25 +294,41 @@ export function renderTree(
     );
   }
 
-  // Parent-child lines next, so nodes draw on top.
-  for (const edge of diagram.edges) {
-    if (edge.kind !== "parent") continue;
-    const parent = byId.get(edge.to);
-    const child = byId.get(edge.from);
-    if (!parent || !child) continue;
-    const px = parent.x + NODE_W / 2;
-    const py = parent.y + NODE_H;
-    const cx = child.x + NODE_W / 2;
-    const midY = (py + child.y) / 2;
+  // Parent-child lines next, so nodes draw on top. Routed through family
+  // bus lines (one stub + horizontal bus + drops per family) so parallel
+  // children never produce crossing diagonals.
+  const EDGE_STROKE = "#c8bfae";
+  const EDGE_WIDTH = "1.5";
+  const busPlan = familyBusPlan(positioned, diagram.edges);
+  for (const d of busPlan.direct) {
     viewport.append(
-      el("path", {
-        // Cubic curve from parent bottom-center to child top-center.
-        d: `M ${px} ${py} C ${px} ${midY} ${cx} ${midY} ${cx} ${child.y}`,
+      el("line", {
+        x1: String(d.x),
+        y1: String(d.fromY),
+        x2: String(d.x),
+        y2: String(d.toY),
         fill: "none",
-        stroke: "#c8bfae",
-        "stroke-width": "1.5",
+        stroke: EDGE_STROKE,
+        "stroke-width": EDGE_WIDTH,
       }),
     );
+  }
+  for (const bus of busPlan.buses) {
+    const line = (x1: number, y1: number, x2: number, y2: number) =>
+      el("line", {
+        x1: String(x1),
+        y1: String(y1),
+        x2: String(x2),
+        y2: String(y2),
+        fill: "none",
+        stroke: EDGE_STROKE,
+        "stroke-width": EDGE_WIDTH,
+      });
+    viewport.append(line(bus.stubX, bus.stubY, bus.stubX, bus.busY));
+    viewport.append(line(bus.busMinX, bus.busY, bus.busMaxX, bus.busY));
+    for (const drop of bus.drops) {
+      viewport.append(line(drop.x, bus.busY, drop.x, drop.toY));
+    }
   }
   // Spouse links: distinct dashed style between the two nodes.
   for (const edge of diagram.edges) {
