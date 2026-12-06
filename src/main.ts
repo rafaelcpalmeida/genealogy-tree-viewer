@@ -2,6 +2,11 @@ import "leaflet/dist/leaflet.css";
 import { decodeGedcom } from "./gedcom/decode";
 import { parseGedcom, type GedcomData } from "./gedcom";
 import { geocodePlace } from "./map/geocode";
+import {
+  loadPlaceFixes,
+  parseCoordinateFix,
+  savePlaceFix,
+} from "./map/fixes";
 import { renderMap, type MapPlace } from "./map/mapview";
 import { collectPlaces, groupPlaces } from "./map/places";
 import { buildKinship } from "./tree/kinship";
@@ -22,6 +27,7 @@ const treeEl = document.querySelector<HTMLElement>("#tree-container")!;
 const personPanel = document.querySelector<HTMLElement>("#person-panel")!;
 
 let gedcom: GedcomData | null = null;
+let currentPlaces: MapPlace[] = [];
 
 fileInput.addEventListener("change", async () => {
   const file = fileInput.files?.[0];
@@ -39,17 +45,21 @@ fileInput.addEventListener("change", async () => {
     statusLine("Geocoding " + groups.length + " places…", undefined),
   );
 
+  // Manual fixes persist across sessions in the browser only; no server.
+  const fixes = loadPlaceFixes();
   const places: MapPlace[] = [];
   for (const group of groups) {
+    const manual = fixes[group.place];
     places.push({
       place: group.place,
-      latLon: await geocodePlace(group.place, fetch),
+      // A fixed place skips Nominatim entirely.
+      latLon: manual ?? (await geocodePlace(group.place, fetch)),
+      manual: manual !== undefined,
       occurrences: group.occurrences,
     });
   }
 
-  renderMap(mapEl, places);
-  renderList(listEl, places);
+  redraw(places, true);
 });
 
 // Tabs
@@ -193,6 +203,13 @@ function detailList(items: string[]): HTMLElement {
   return ul;
 }
 
+function redraw(places: MapPlace[] = currentPlaces, resetView = false): void {
+  currentPlaces = places;
+  // resetView only for a new file; marker updates keep the current view.
+  renderMap(mapEl, places, { resetView });
+  renderList(listEl, places);
+}
+
 function renderList(
   placesList: HTMLElement,
   places: MapPlace[],
@@ -203,14 +220,79 @@ function renderList(
     return;
   }
   for (const place of places) {
-    const count = place.occurrences.length;
-    const status = place.latLon
-      ? `resolved (${place.latLon.lat.toFixed(4)}, ${place.latLon.lon.toFixed(4)})`
-      : "unresolved";
     placesList.append(
-      statusLine(`${place.place} — ${count} ${count === 1 ? "occurrence" : "occurrences"}`, place.latLon ? "ok" : "warn", status),
+      place.latLon ? placeRow(place) : unresolvedRow(place),
     );
   }
+}
+
+function placeRow(place: MapPlace): HTMLElement {
+  const count = place.occurrences.length;
+  const status = place.manual
+    ? `manual (${place.latLon!.lat.toFixed(4)}, ${place.latLon!.lon.toFixed(4)})`
+    : `resolved (${place.latLon!.lat.toFixed(4)}, ${place.latLon!.lon.toFixed(4)})`;
+  return statusLine(
+    `${place.place} — ${count} ${count === 1 ? "occurrence" : "occurrences"}`,
+    "ok",
+    status,
+  );
+}
+
+function unresolvedRow(place: MapPlace): HTMLElement {
+  const count = place.occurrences.length;
+  const li = document.createElement("li");
+  li.dataset.status = "warn";
+  li.append(
+    statusText(
+      `${place.place} — ${count} ${count === 1 ? "occurrence" : "occurrences"} — unresolved`,
+    ),
+  );
+
+  const form = document.createElement("span");
+  form.hidden = true;
+  const latInput = document.createElement("input");
+  latInput.type = "number";
+  latInput.step = "any";
+  latInput.setAttribute("aria-label", "Latitude");
+  latInput.placeholder = "Latitude";
+  const lonInput = document.createElement("input");
+  lonInput.type = "number";
+  lonInput.step = "any";
+  lonInput.setAttribute("aria-label", "Longitude");
+  lonInput.placeholder = "Longitude";
+  const error = document.createElement("span");
+  const saveButton = document.createElement("button");
+  saveButton.type = "button";
+  saveButton.textContent = "Save";
+  form.append(latInput, lonInput, saveButton, error);
+
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.textContent = "Assign coordinates";
+  toggle.addEventListener("click", () => {
+    form.hidden = !form.hidden;
+    if (!form.hidden) latInput.focus();
+  });
+  saveButton.addEventListener("click", () => {
+    const result = parseCoordinateFix(latInput.value, lonInput.value);
+    if (!result.ok) {
+      error.textContent = result.error;
+      return;
+    }
+    savePlaceFix(place.place, result.fix);
+    place.latLon = result.fix;
+    place.manual = true;
+    redraw();
+  });
+
+  li.append(toggle, form);
+  return li;
+}
+
+function statusText(text: string): HTMLElement {
+  const span = document.createElement("span");
+  span.textContent = text;
+  return span;
 }
 
 function statusLine(
