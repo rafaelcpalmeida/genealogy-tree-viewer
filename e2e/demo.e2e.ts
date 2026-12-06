@@ -30,16 +30,19 @@ test("the demo tree loads without a file: notice, markers, search and tree", asy
     }),
   ).toBeVisible();
 
-  // Search a demo person and open their tree. Grete Berger is one of the
-  // cousins in the fixture's cousin marriage — her child with her cousin is
-  // I27: root, 4 ancestors, 2 siblings, 2 descendants, and 2 spouses (her
-  // husband Rudolf and Heinrich Berger's second wife Sophie).
-  await page.locator("#tab-tree").click();
+  // The Tree tab starts disabled; picking a person from the toolbar search
+  // enables it and opens the tree. Grete Berger is one of the cousins in the
+  // fixture's cousin marriage — her child with her cousin is I27: root,
+  // 4 ancestors, 2 siblings, 2 descendants, and 2 spouses (her husband
+  // Rudolf and Heinrich Berger's second wife Sophie).
+  await expect(page.locator("#tab-tree")).toBeDisabled();
   await page.locator("#person-search").fill("Grete Berger");
   await page
     .locator("#search-results button")
     .filter({ hasText: "Grete Berger" })
     .click();
+  await expect(page.locator("#tab-tree")).toBeEnabled();
+  await expect(page.locator("#tree-panel")).toBeVisible();
   await expect(
     page.locator('#tree-container g[role="button"]'),
   ).toHaveCount(11);

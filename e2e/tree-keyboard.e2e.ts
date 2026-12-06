@@ -15,7 +15,8 @@ test("tree keyboard navigation: roving tabindex, focus pan, Enter select", async
   await waitUntilGeocoded(page);
   await expect(markerCount(page)).toHaveCount(2);
 
-  await page.locator("#tab-tree").click();
+  // The search lives in the toolbar; picking a result unlocks and opens
+  // the tree tab.
   await page.locator("#person-search").fill("Karl");
   await page
     .locator("#search-results button")
@@ -26,8 +27,7 @@ test("tree keyboard navigation: roving tabindex, focus pan, Enter select", async
   const nodes = page.locator('#tree-container g[role="button"]');
   await expect(nodes).toHaveCount(7);
 
-  // Tab moves from the search result into the tree's roving tabindex node.
-  await page.keyboard.press("Tab");
+  // Selecting a person lands keyboard focus on the tree's root node.
   const focusedLabel = await page.evaluate(
     () => document.activeElement?.getAttribute("aria-label"),
   );

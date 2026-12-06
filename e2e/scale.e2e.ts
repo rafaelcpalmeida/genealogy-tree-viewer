@@ -32,7 +32,7 @@ test("a 1500-person chain renders and interacts within 15 seconds", async ({
 
   const start = Date.now();
   await uploadGedcom(page, file);
-  await page.locator("#tab-tree").click();
+  // The Tree tab unlocks once a person is picked from the search.
   await page.locator("#person-search").fill("Person 0");
   await page
     .locator("#search-results button")
@@ -43,8 +43,7 @@ test("a 1500-person chain renders and interacts within 15 seconds", async ({
   const nodes = page.locator('#tree-container g[role="button"]');
   await expect(nodes).toHaveCount(COUNT, { timeout: 15_000 });
 
-  // Interaction: Tab focuses the root node, Enter selects it.
-  await page.keyboard.press("Tab");
+  // Interaction: selecting the person focuses the root node; Enter selects.
   const focused = page.evaluate(
     () => document.activeElement?.getAttribute("aria-label"),
   );

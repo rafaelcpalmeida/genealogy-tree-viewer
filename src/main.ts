@@ -39,10 +39,14 @@ async function loadGedcom(text: string): Promise<void> {
   const load = ++loadCount;
 
   gedcom = parseGedcom(text);
-  // Clear stale diagrams from a previously loaded file.
+  // Clear stale diagrams and search state from a previously loaded file.
   treeEl.textContent = "";
   personPanel.textContent = "";
-  tabTreeBtn.disabled = false;
+  searchInput.value = "";
+  searchResults.textContent = "";
+  // The Tree tab stays gated on person selection; a new file resets to it.
+  tabTreeBtn.disabled = true;
+  showTab("map");
   const groups = groupPlaces(collectPlaces(gedcom));
 
   listEl.textContent = "";
@@ -128,8 +132,12 @@ mapEl.addEventListener("click", (e) => {
 
 function openTree(personId: string): void {
   if (!gedcom) return;
+  // Picking a person is what unlocks the Tree tab.
+  tabTreeBtn.disabled = false;
   showTab("tree");
   drawTree(personId);
+  // Land focus in the diagram so arrow keys work right after selection.
+  treeEl.querySelector<SVGGraphicsElement>('[tabindex="0"]')?.focus();
 }
 
 function drawTree(personId: string): void {
