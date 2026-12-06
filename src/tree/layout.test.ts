@@ -3,6 +3,7 @@ import type { Family, GedcomData, Individual } from "../gedcom";
 import { buildKinship, type KinshipEdge, type KinshipNode } from "./kinship";
 import {
   COL_W,
+  GAP_X,
   NODE_H,
   NODE_W,
   ROW_H,
@@ -308,6 +309,49 @@ describe("multi-partner layout regressions", () => {
     const xs = positioned.map((p) => p.x).sort((a, b) => a - b);
     expect(new Set(xs).size).toBe(xs.length);
     xs.forEach((x, i) => expect(x).toBe(i * COL_W));
+  });
+});
+
+// Regression: re-centering a spouse unit over its children can shift it into
+// a packed row neighbor. Couple P1+P2 packs left of a lone Q; children R and
+// S both anchor under the couple and get pushed apart by overlap resolution,
+// so re-centering the couple over their average center shifts it right into
+// Q. The final resolveOverlaps pass must push Q clear again.
+function recenterOverlapData(): { nodes: KinshipNode[]; edges: KinshipEdge[] } {
+  const mk = (id: string, generation: number): KinshipNode => ({
+    id,
+    person: person(id),
+    generation,
+    role: "spouse",
+  });
+  const nodes = [mk("P1", 0), mk("P2", 0), mk("Q", 0), mk("R", 1), mk("S", 1)];
+  const edges: KinshipEdge[] = [
+    { from: "P1", to: "P2", kind: "spouse" },
+    { from: "R", to: "P1", kind: "parent" },
+    { from: "R", to: "P2", kind: "parent" },
+    { from: "S", to: "P1", kind: "parent" },
+    { from: "S", to: "P2", kind: "parent" },
+  ];
+  return { nodes, edges };
+}
+
+describe("re-centering regressions", () => {
+  it("leaves no overlaps after re-centering shifts a unit into a packed neighbor", () => {
+    const { nodes, edges } = recenterOverlapData();
+    const positioned = layout(nodes, edges);
+    // Deterministic output for the same input.
+    expect(positioned).toEqual(layout(nodes, edges));
+    assertNoOverlaps(positioned);
+    const byId = new Map(positioned.map((p) => [p.node.id, p]));
+    const center = (id: string) => byId.get(id)!.x + NODE_W / 2;
+    // The couple really re-centered over the average of R and S's centers;
+    // without re-centering it would sit at the anchor midpoint (x=212).
+    expect((center("P1") + center("P2")) / 2).toBe(
+      (center("R") + center("S")) / 2,
+    );
+    // That shift overlapped packed neighbor Q, so the final resolve pass
+    // pushed Q clear: Q sits exactly one gap right of the couple.
+    expect(byId.get("Q")!.x).toBe(byId.get("P2")!.x + NODE_W + GAP_X);
   });
 });
 

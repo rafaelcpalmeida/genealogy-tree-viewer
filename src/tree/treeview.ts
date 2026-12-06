@@ -5,7 +5,6 @@ import {
   NODE_W,
   familyGroups,
   layout,
-  type PositionedNode,
 } from "./layout";
 
 export interface Transform {
@@ -239,7 +238,23 @@ export function renderTree(
   svg.setAttribute("aria-describedby", instructionsId);
   container.append(instructions, svg);
 
-  let transform: Transform = fitTransform(positioned, svg);
+  // Family-group hulls: computed once, drawn behind the nodes and used for
+  // the fit bounds, so hull padding never clips at the container edges.
+  const hulls = familyGroups(positioned, diagram.edges);
+  const fitRects =
+    hulls.length > 0
+      ? hulls
+      : positioned.map((p) => ({
+          x: p.x,
+          y: p.y,
+          width: NODE_W,
+          height: NODE_H,
+        }));
+  let transform: Transform = fitTransform(
+    fitRects,
+    svg.clientWidth || 800,
+    svg.clientHeight || 600,
+  );
 
   function applyTransform(): void {
     viewport.setAttribute(
@@ -251,7 +266,7 @@ export function renderTree(
 
   // Family-group hulls first: soft rounded rectangles behind each spouse
   // unit and its children, tinted apart from the node fills.
-  for (const group of familyGroups(positioned, diagram.edges)) {
+  for (const group of hulls) {
     viewport.append(
       el("rect", {
         x: String(group.x),
@@ -262,6 +277,7 @@ export function renderTree(
         fill: "#e8f0f7",
         stroke: "#c3d5e4",
         "stroke-width": "1",
+        "data-family-hull": "true",
       }),
     );
   }
@@ -356,7 +372,11 @@ export function renderTree(
         break;
       }
       case "fit":
-        transform = fitTransform(positioned, svg);
+        transform = fitTransform(
+          fitRects,
+          svg.clientWidth || 800,
+          svg.clientHeight || 600,
+        );
         break;
       case "select":
         if (focusedId !== null) select(focusedId);
@@ -456,10 +476,12 @@ export function renderTree(
       rect.setAttribute("stroke", "#155ee0");
       rect.setAttribute("stroke-width", "3");
       setRoving(p.node.id);
-      // Pan-to-focus: keep the focused node fully visible.
+      // Pan-to-focus: keep the focused node's family hull (or the node
+      // itself when it has no hull) fully visible, hull padding included.
+      const hull = hulls.find((h) => h.ids.includes(p.node.id));
       transform = panToFitRect(
         transform,
-        { x: p.x, y: p.y, width: NODE_W, height: NODE_H },
+        hull ?? { x: p.x, y: p.y, width: NODE_W, height: NODE_H },
         svg.clientWidth || 800,
         svg.clientHeight || 600,
       );
@@ -510,19 +532,22 @@ export function renderTree(
   setRoving(rovingId);
 }
 
-/** Center the diagram in the container at a scale that fits (max 1). */
-function fitTransform(
-  positioned: PositionedNode[],
-  svg: SVGElement,
+/**
+ * Center the given world rects in the container at a scale that fits
+ * (max 1). Callers pass the hull rects when hulls exist — their padding
+ * would otherwise clip at the container edges — else the node rects.
+ */
+export function fitTransform(
+  rects: Rect[],
+  width: number,
+  height: number,
 ): Transform {
-  const width = svg.clientWidth || 800;
-  const height = svg.clientHeight || 600;
-  if (positioned.length === 0) return { x: 0, y: 0, scale: 1 };
+  if (rects.length === 0) return { x: 0, y: 0, scale: 1 };
   // reduce, not spread: Math.min(...array) throws RangeError on huge arrays.
-  const minX = positioned.reduce((m, p) => Math.min(m, p.x), Infinity);
-  const maxX = positioned.reduce((m, p) => Math.max(m, p.x + NODE_W), -Infinity);
-  const minY = positioned.reduce((m, p) => Math.min(m, p.y), Infinity);
-  const maxY = positioned.reduce((m, p) => Math.max(m, p.y + NODE_H), -Infinity);
+  const minX = rects.reduce((m, r) => Math.min(m, r.x), Infinity);
+  const maxX = rects.reduce((m, r) => Math.max(m, r.x + r.width), -Infinity);
+  const minY = rects.reduce((m, r) => Math.min(m, r.y), Infinity);
+  const maxY = rects.reduce((m, r) => Math.max(m, r.y + r.height), -Infinity);
   const diagramW = maxX - minX;
   const diagramH = maxY - minY;
   const scale = Math.min(
