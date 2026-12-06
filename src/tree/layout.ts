@@ -15,7 +15,7 @@ export interface PositionedNode {
   y: number;
 }
 
-/** A placed family group: its spouse unit plus the children placed under it. */
+/** A placed family group: the spouse unit's nodes and their hull rect. */
 export interface FamilyGroup {
   ids: string[];
   x: number;
@@ -269,9 +269,10 @@ function resolveOverlaps(
 }
 
 /**
- * Family-group hulls: one soft rectangle per spouse unit together with the
- * children assigned to it (units without children get a hull around the
- * couple alone). Pure and deterministic.
+ * Family-group hulls: one soft rectangle per spouse unit, covering the unit's
+ * nodes alone — children stay outside, so a person who is a child in one family
+ * and a spouse in another never sits inside two overlapping hulls. Pure and
+ * deterministic.
  */
 export function familyGroups(
   positioned: PositionedNode[],
@@ -288,7 +289,7 @@ export function familyGroups(
     rows.set(n.generation, list);
   }
 
-  const PAD = 16;
+  const PAD = 10;
   const groups: FamilyGroup[] = [];
   // Units across generations, in generation then row order.
   const generations = [...rows.keys()].sort((a, b) => a - b);
@@ -296,11 +297,10 @@ export function familyGroups(
     const units = buildUnits(rows.get(gen)!, kin);
     const children = assignChildren(units, kin.parentsOf, kin.byId);
     units.forEach((unit, i) => {
-      // A lone node with no children is not a family group: it either sits
-      // inside its parents' hull (as a child) or stands alone as a bare node.
+      // A lone node with no children is not a family group: hulls wrap only
+      // spouse units, so it stands alone as a bare node.
       if (unit.length === 1 && children[i].length === 0) return;
       const ids = unit.map((n) => n.id);
-      for (const kid of children[i]) ids.push(kid.id);
       let minX = Infinity;
       let minY = Infinity;
       let maxX = -Infinity;
