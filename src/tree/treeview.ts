@@ -35,6 +35,21 @@ export function panBy(t: Transform, dx: number, dy: number): Transform {
   return { x: t.x + dx, y: t.y + dy, scale: t.scale };
 }
 
+/**
+ * Two-finger pinch: scale by newDist/oldDist about the pointer midpoint.
+ * oldDist <= 0 (degenerate touch) leaves the transform unchanged.
+ */
+export function pinchZoom(
+  t: Transform,
+  newDist: number,
+  oldDist: number,
+  midX: number,
+  midY: number,
+): Transform {
+  if (oldDist <= 0 || newDist <= 0) return t;
+  return zoomAtPoint(t, newDist / oldDist, midX, midY);
+}
+
 export type RovingDirection =
   | "ArrowLeft"
   | "ArrowRight"
@@ -196,7 +211,8 @@ export function yearsLine(birthDate: string, deathDate: string): string {
 }
 
 /**
- * SVG diagram with drag-pan and wheel-zoom (toward the cursor).
+ * SVG diagram with drag-pan, wheel-zoom (toward the cursor) and two-finger
+ * pinch-zoom (about the pinch midpoint).
  * Click a node → onSelect(id); double-click → onFocus(id).
  * Returns a refit handle: re-fits the viewport to the container's current
  * size (e.g. after a window resize) without re-laying out the diagram.
@@ -418,15 +434,61 @@ export function renderTree(
   let last: { x: number; y: number } | null = null;
   let moved = 0; // Accumulated pointer travel since pointerdown.
 
+  // Active pointers keyed by pointerId; two entries means a pinch.
+  const pointers = new Map<number, { x: number; y: number }>();
+  let pinchDist = 0; // Distance between the two pinch pointers.
+
+  // touch-action: none keeps the browser from claiming the two-finger
+  // gesture for page zoom, so pointermove fires for pinch-zoom.
+  svg.style.touchAction = "none";
+
+  /** Midpoint and distance of the two active pointers, in svg coordinates. */
+  function pinchInfo(): { midX: number; midY: number; dist: number } | null {
+    const pts = [...pointers.values()];
+    if (pts.length < 2) return null;
+    const rect = svg.getBoundingClientRect();
+    const a = pts[0];
+    const b = pts[1];
+    return {
+      midX: (a.x + b.x) / 2 - rect.left,
+      midY: (a.y + b.y) / 2 - rect.top,
+      dist: Math.hypot(a.x - b.x, a.y - b.y),
+    };
+  }
+
   svg.addEventListener("pointerdown", (e) => {
-    dragging = true;
-    dragged = false;
-    moved = 0;
-    last = { x: e.clientX, y: e.clientY };
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     svg.setPointerCapture(e.pointerId);
     svg.style.cursor = "grabbing";
+    if (pointers.size === 1) {
+      dragging = true;
+      dragged = false;
+      moved = 0;
+      last = { x: e.clientX, y: e.clientY };
+    } else {
+      // Second finger down: suppress single-pointer panning for the pinch.
+      dragging = false;
+      last = null;
+      pinchDist = pinchInfo()?.dist ?? 0;
+    }
   });
   svg.addEventListener("pointermove", (e) => {
+    if (pointers.has(e.pointerId)) {
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    const pinch = pinchInfo();
+    if (pinch && pinchDist > 0) {
+      transform = pinchZoom(
+        transform,
+        pinch.dist,
+        pinchDist,
+        pinch.midX,
+        pinch.midY,
+      );
+      pinchDist = pinch.dist;
+      applyTransform();
+      return;
+    }
     if (!dragging || !last) return;
     const dx = e.clientX - last.x;
     const dy = e.clientY - last.y;
@@ -437,9 +499,13 @@ export function renderTree(
     applyTransform();
   });
   svg.addEventListener("pointerup", (e) => {
-    dragging = false;
-    last = null;
-    svg.style.cursor = "grab";
+    pointers.delete(e.pointerId);
+    if (pointers.size === 0) {
+      dragging = false;
+      last = null;
+      svg.style.cursor = "grab";
+    }
+    pinchDist = 0;
     // Capture may already be lost (e.g. browser took over); don't throw.
     try {
       svg.releasePointerCapture(e.pointerId);
@@ -447,10 +513,14 @@ export function renderTree(
       // ignore
     }
   });
-  svg.addEventListener("pointercancel", () => {
-    dragging = false;
-    last = null;
-    svg.style.cursor = "grab";
+  svg.addEventListener("pointercancel", (e) => {
+    pointers.delete(e.pointerId);
+    if (pointers.size === 0) {
+      dragging = false;
+      last = null;
+      svg.style.cursor = "grab";
+    }
+    pinchDist = 0;
   });
   svg.addEventListener(
     "wheel",

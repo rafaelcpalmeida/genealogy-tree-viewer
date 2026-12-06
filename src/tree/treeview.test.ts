@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_SCALE,
+  MIN_SCALE,
   fitTransform,
   nextInstructionsId,
   panBy,
   panToFitRect,
+  pinchZoom,
   rovingTarget,
   treeKeyAction,
   yearsLine,
@@ -235,6 +237,40 @@ describe("panBy", () => {
   it("translates by the drag offset", () => {
     const t = { x: 10, y: 20, scale: 2 };
     expect(panBy(t, -15, 7)).toEqual({ x: -5, y: 27, scale: 2 });
+  });
+});
+
+describe("pinchZoom", () => {
+  it("scales by the pointer distance ratio about the midpoint", () => {
+    const t = { x: 10, y: -5, scale: 1 };
+    const mid = { x: 100, y: 80 };
+    const zoomed = pinchZoom(t, 200, 100, mid.x, mid.y);
+    expect(zoomed.scale).toBe(2);
+    // The world point under the midpoint stays fixed.
+    const wx = (mid.x - t.x) / t.scale;
+    const wy = (mid.y - t.y) / t.scale;
+    expect(mid.x - wx * zoomed.scale).toBeCloseTo(zoomed.x);
+    expect(mid.y - wy * zoomed.scale).toBeCloseTo(zoomed.y);
+  });
+
+  it("shrinks when the fingers come together", () => {
+    const t = { x: 0, y: 0, scale: 2 };
+    const zoomed = pinchZoom(t, 50, 100, 40, 40);
+    expect(zoomed.scale).toBe(1);
+  });
+
+  it("clamps to the scale bounds", () => {
+    const t = { x: 0, y: 0, scale: MAX_SCALE };
+    expect(pinchZoom(t, 200, 100, 0, 0).scale).toBe(MAX_SCALE);
+    expect(
+      pinchZoom({ x: 0, y: 0, scale: 0.3 }, 10, 100, 0, 0).scale,
+    ).toBe(MIN_SCALE);
+  });
+
+  it("leaves the transform unchanged on a degenerate old distance", () => {
+    const t = { x: 10, y: 20, scale: 2 };
+    expect(pinchZoom(t, 10, 0, 5, 5)).toEqual(t);
+    expect(pinchZoom(t, 0, 10, 5, 5)).toEqual(t);
   });
 });
 
