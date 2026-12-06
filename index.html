@@ -4,10 +4,20 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Genealogy Tree Viewer</title>
+    <style>
+      #map { height: 70vh; }
+    </style>
   </head>
   <body>
     <h1>Genealogy Tree Viewer</h1>
-    <p>A GEDCOM file loader comes next.</p>
+    <input id="file-input" type="file" accept=".ged,.txt" />
+    <main>
+      <div id="map"></div>
+      <aside>
+        <h2>Places</h2>
+        <ul id="places-list"></ul>
+      </aside>
+    </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
