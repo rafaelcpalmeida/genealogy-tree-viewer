@@ -25,6 +25,11 @@ describe("demo fixture", () => {
     }
   });
 
+  it("keeps the multi-partner spouse in two families", () => {
+    // I6 Heinrich Berger has two FAMS links (F4 and F7).
+    expect(data.individuals.I6.familiesAsSpouse).toHaveLength(2);
+  });
+
   it("contains the unresolved historical-style place", () => {
     const places = groupPlaces(collectPlaces(data)).map((g) => g.place);
     expect(places).toContain("Preßburg, Königreich Ungarn");

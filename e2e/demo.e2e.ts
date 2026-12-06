@@ -1,4 +1,15 @@
-import { expect, markerCount, test, waitUntilGeocoded } from "./support";
+import { fileURLToPath } from "node:url";
+import {
+  expect,
+  markerCount,
+  test,
+  uploadGedcom,
+  waitUntilGeocoded,
+} from "./support";
+
+const FIXTURE = fileURLToPath(
+  new URL("./fixtures/family.ged", import.meta.url),
+);
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
@@ -19,10 +30,10 @@ test("the demo tree loads without a file: notice, markers, search and tree", asy
     }),
   ).toBeVisible();
 
-  // Search a demo person and open their tree. Grete Berger is the child of
-  // the fixture's cousin marriage: root, 4 ancestors, 2 siblings,
-  // 2 descendants, and 2 spouses (her husband Rudolf and Heinrich Berger's
-  // second wife Sophie).
+  // Search a demo person and open their tree. Grete Berger is one of the
+  // cousins in the fixture's cousin marriage — her child with her cousin is
+  // I27: root, 4 ancestors, 2 siblings, 2 descendants, and 2 spouses (her
+  // husband Rudolf and Heinrich Berger's second wife Sophie).
   await page.locator("#tab-tree").click();
   await page.locator("#person-search").fill("Grete Berger");
   await page
@@ -33,4 +44,11 @@ test("the demo tree loads without a file: notice, markers, search and tree", asy
     page.locator('#tree-container g[role="button"]'),
   ).toHaveCount(11);
   await expect(page.locator("#person-panel h2")).toHaveText("Grete Berger");
+});
+
+test("the demo notice hides after a user file loads", async ({ page }) => {
+  await expect(page.locator("#demo-notice")).toBeVisible();
+  await uploadGedcom(page, FIXTURE);
+  await waitUntilGeocoded(page);
+  await expect(page.locator("#demo-notice")).toBeHidden();
 });
