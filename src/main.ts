@@ -1,4 +1,5 @@
 import "leaflet/dist/leaflet.css";
+import { decodeGedcom } from "./gedcom/decode";
 import { parseGedcom, type GedcomData } from "./gedcom";
 import { geocodePlace } from "./map/geocode";
 import { renderMap, type MapPlace } from "./map/mapview";
@@ -26,7 +27,7 @@ fileInput.addEventListener("change", async () => {
   const file = fileInput.files?.[0];
   if (!file) return;
 
-  gedcom = parseGedcom(await file.text());
+  gedcom = parseGedcom(decodeGedcom(await file.arrayBuffer()));
   // Clear stale diagrams from a previously loaded file.
   treeEl.textContent = "";
   personPanel.textContent = "";
