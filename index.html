@@ -5,18 +5,46 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Genealogy Tree Viewer</title>
     <style>
+      body { font-family: system-ui, sans-serif; margin: 1rem; }
+      nav button { margin-right: 0.5rem; }
+      nav button.active { font-weight: bold; }
       #map { height: 70vh; }
+      #tree-panel { display: flex; gap: 1rem; }
+      #tree-container { flex: 1; height: 70vh; border: 1px solid #ccc; }
+      #person-panel { width: 16rem; }
+      #search-results { list-style: none; padding: 0; }
+      #search-results button { border: none; background: none; cursor: pointer; text-decoration: underline; }
+      [data-status="ok"] { color: green; }
+      [data-status="warn"] { color: #b35900; }
     </style>
   </head>
   <body>
     <h1>Genealogy Tree Viewer</h1>
     <input id="file-input" type="file" accept=".ged,.txt" />
+    <nav>
+      <button id="tab-map" type="button" class="active">Map</button>
+      <button id="tab-tree" type="button" disabled>Tree</button>
+    </nav>
     <main>
-      <div id="map"></div>
-      <aside>
-        <h2>Places</h2>
-        <ul id="places-list"></ul>
-      </aside>
+      <section id="map-panel">
+        <div id="map"></div>
+        <aside>
+          <h2>Places</h2>
+          <ul id="places-list"></ul>
+        </aside>
+      </section>
+      <section id="tree-panel" hidden>
+        <div>
+          <input
+            id="person-search"
+            type="search"
+            placeholder="Search people by name…"
+          />
+          <ul id="search-results"></ul>
+          <div id="tree-container"></div>
+        </div>
+        <aside id="person-panel"></aside>
+      </section>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

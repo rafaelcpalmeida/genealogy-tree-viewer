@@ -28,7 +28,7 @@ export function renderMap(
             (o) =>
               `<li>${escapeHtml(o.personName)} — ${o.kind}${
                 o.date ? ` (${escapeHtml(o.date)})` : ""
-              }</li>`,
+              } <button type="button" data-show-tree="${escapeHtml(o.personId)}">Show tree</button></li>`,
           )
           .join("") +
         "</ul>",
