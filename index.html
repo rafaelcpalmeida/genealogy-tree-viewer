@@ -10,6 +10,8 @@
       nav button.active { font-weight: bold; }
       #map { height: 70vh; }
       #tree-panel { display: flex; gap: 1rem; }
+      /* display:flex above would override the hidden attribute. */
+      #tree-panel[hidden] { display: none; }
       #tree-container { flex: 1; height: 70vh; border: 1px solid #ccc; }
       #person-panel { width: 16rem; }
       #search-results { list-style: none; padding: 0; }

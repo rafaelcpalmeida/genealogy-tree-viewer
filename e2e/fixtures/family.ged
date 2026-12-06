@@ -1,0 +1,84 @@
+0 HEAD
+1 SOUR genealogy-tree-viewer e2e
+2 NAME family fixture
+0 @I1@ INDI
+1 NAME /Johann Müller/
+1 SEX M
+1 BIRT
+2 DATE 12 MAR 1880
+2 PLAC Berlin
+1 DEAT
+2 DATE 3 JAN 1950
+2 PLAC Berlin
+1 FAMS @F1@
+0 @I2@ INDI
+1 NAME /Maria Schmidt/
+1 SEX F
+1 BIRT
+2 DATE 8 JUN 1884
+2 PLAC Paris
+1 DEAT
+2 DATE 21 NOV 1962
+2 PLAC Paris
+1 FAMS @F1@
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 CHID @I3@
+1 CHID @I4@
+1 CHID @I5@
+0 @I3@ INDI
+1 NAME /Karl Müller/
+1 SEX M
+1 BIRT
+2 DATE 14 FEB 1910
+2 PLAC Berlin
+1 FAMS @F2@
+0 @I6@ INDI
+1 NAME /Lisa Weber/
+1 SEX F
+1 BIRT
+2 DATE 30 SEP 1914
+1 FAMS @F2@
+0 @F2@ FAM
+1 HUSB @I3@
+1 WIFE @I6@
+1 CHID @I7@
+0 @I7@ INDI
+1 NAME /Hans Müller/
+1 SEX M
+1 BIRT
+2 DATE 5 MAY 1940
+2 PLAC Berlin
+0 @I4@ INDI
+1 NAME /Emma Müller/
+1 SEX F
+1 BIRT
+2 DATE 19 JUL 1912
+2 PLAC Paris
+0 @I5@ INDI
+1 NAME /Otto Müller/
+1 SEX M
+1 BIRT
+2 DATE 11 APR 1918
+2 PLAC Xyzoth-9
+0 @I8@ INDI
+1 NAME /Anna Berger/
+1 SEX F
+1 BIRT
+2 DATE 2 DEC 1943
+2 PLAC Paris
+0 @I9@ INDI
+1 NAME /Peter Berger/
+1 SEX M
+0 @F3@ FAM
+1 HUSB @I9@
+1 WIFE @I8@
+1 CHID @I10@
+0 @I10@ INDI
+1 NAME /Sophie Berger/
+1 SEX F
+1 BIRT
+2 DATE 7 AUG 1970
+2 PLAC Berlin
+0 TRLR
