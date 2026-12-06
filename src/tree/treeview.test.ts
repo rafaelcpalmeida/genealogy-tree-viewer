@@ -1,70 +1,171 @@
 import { describe, expect, it } from "vitest";
-import { NODE_W } from "./layout";
 import {
   MAX_SCALE,
+  nextInstructionsId,
   panBy,
+  panToFitRect,
+  rovingTarget,
   treeKeyAction,
   yearsLine,
   zoomAtPoint,
+  type RovingNode,
 } from "./treeview";
 
-describe("treeKeyAction", () => {
-  it("maps arrow keys to one-node-width pans", () => {
-    expect(treeKeyAction("ArrowLeft", {})).toEqual({
-      type: "pan",
-      dx: NODE_W,
-      dy: 0,
-    });
-    expect(treeKeyAction("ArrowRight", {})).toEqual({
-      type: "pan",
-      dx: -NODE_W,
-      dy: 0,
-    });
-    expect(treeKeyAction("ArrowUp", {})).toEqual({
-      type: "pan",
-      dx: 0,
-      dy: NODE_W,
-    });
-    expect(treeKeyAction("ArrowDown", {})).toEqual({
-      type: "pan",
-      dx: 0,
-      dy: -NODE_W,
-    });
-  });
+function node(
+  id: string,
+  generation: number,
+  x: number,
+  y: number,
+): RovingNode {
+  return { id, generation, x, y };
+}
 
-  it("uses a larger step with shift", () => {
-    expect(treeKeyAction("ArrowLeft", { shift: true })).toEqual({
-      type: "pan",
-      dx: NODE_W * 4,
-      dy: 0,
+describe("treeKeyAction", () => {
+  it("maps arrow keys to roving focus movement", () => {
+    expect(treeKeyAction("ArrowLeft")).toEqual({
+      type: "roving",
+      direction: "ArrowLeft",
     });
-    expect(treeKeyAction("ArrowDown", { shift: true })).toEqual({
-      type: "pan",
-      dx: 0,
-      dy: -NODE_W * 4,
+    expect(treeKeyAction("ArrowRight")).toEqual({
+      type: "roving",
+      direction: "ArrowRight",
+    });
+    expect(treeKeyAction("ArrowUp")).toEqual({
+      type: "roving",
+      direction: "ArrowUp",
+    });
+    expect(treeKeyAction("ArrowDown")).toEqual({
+      type: "roving",
+      direction: "ArrowDown",
     });
   });
 
   it("maps + and = to zoom in, - and _ to zoom out", () => {
-    expect(treeKeyAction("+", {})).toEqual({ type: "zoom-in" });
-    expect(treeKeyAction("=", {})).toEqual({ type: "zoom-in" });
-    expect(treeKeyAction("-", {})).toEqual({ type: "zoom-out" });
-    expect(treeKeyAction("_", {})).toEqual({ type: "zoom-out" });
+    expect(treeKeyAction("+")).toEqual({ type: "zoom-in" });
+    expect(treeKeyAction("=")).toEqual({ type: "zoom-in" });
+    expect(treeKeyAction("-")).toEqual({ type: "zoom-out" });
+    expect(treeKeyAction("_")).toEqual({ type: "zoom-out" });
   });
 
   it("maps 0 to fit", () => {
-    expect(treeKeyAction("0", {})).toEqual({ type: "fit" });
+    expect(treeKeyAction("0")).toEqual({ type: "fit" });
   });
 
   it("maps Enter and Space to select", () => {
-    expect(treeKeyAction("Enter", {})).toEqual({ type: "select" });
-    expect(treeKeyAction(" ", {})).toEqual({ type: "select" });
+    expect(treeKeyAction("Enter")).toEqual({ type: "select" });
+    expect(treeKeyAction(" ")).toEqual({ type: "select" });
   });
 
   it("ignores unknown keys", () => {
     for (const key of ["a", "Tab", "Escape", "", "F1"]) {
-      expect(treeKeyAction(key, {})).toBeNull();
+      expect(treeKeyAction(key)).toBeNull();
     }
+  });
+});
+
+describe("rovingTarget", () => {
+  // Two generations: parents at gen 0 (y=0), children at gen 1 (y=140).
+  const nodes: RovingNode[] = [
+    node("dad", 0, 0, 0),
+    node("mom", 0, 184, 0),
+    node("kid-a", 1, 0, 140),
+    node("kid-b", 1, 200, 140),
+    node("kid-c", 1, 400, 140),
+  ];
+
+  it("Left/Right move within the same generation row", () => {
+    expect(rovingTarget(nodes, "dad", "ArrowRight")).toBe("mom");
+    expect(rovingTarget(nodes, "mom", "ArrowLeft")).toBe("dad");
+    expect(rovingTarget(nodes, "kid-b", "ArrowRight")).toBe("kid-c");
+    expect(rovingTarget(nodes, "kid-c", "ArrowLeft")).toBe("kid-b");
+  });
+
+  it("returns null at the row ends", () => {
+    expect(rovingTarget(nodes, "dad", "ArrowLeft")).toBeNull();
+    expect(rovingTarget(nodes, "mom", "ArrowRight")).toBeNull();
+    expect(rovingTarget(nodes, "kid-c", "ArrowRight")).toBeNull();
+    expect(rovingTarget(nodes, "kid-a", "ArrowLeft")).toBeNull();
+  });
+
+  it("Up/Down move to the nearest node in the row above/below", () => {
+    // kid-a center is at 80, closest to dad (center 80) over mom (264).
+    expect(rovingTarget(nodes, "kid-a", "ArrowUp")).toBe("dad");
+    expect(rovingTarget(nodes, "kid-c", "ArrowUp")).toBe("mom");
+    expect(rovingTarget(nodes, "dad", "ArrowDown")).toBe("kid-a");
+    expect(rovingTarget(nodes, "mom", "ArrowDown")).toBe("kid-b");
+  });
+
+  it("breaks Up/Down ties by row order", () => {
+    // Both parents equidistant from a centered child; first in input order wins.
+    const tied: RovingNode[] = [
+      node("left", 0, 0, 0),
+      node("right", 0, 184, 0),
+      node("child", 1, 92, 140), // Center at 172: equidistant from both parents.
+    ];
+    expect(rovingTarget(tied, "child", "ArrowUp")).toBe("left");
+    // Reverse input order flips the tie-break.
+    expect(rovingTarget([...tied].reverse(), "child", "ArrowUp")).toBe("right");
+  });
+
+  it("returns null when no node exists in the direction", () => {
+    // Top generation has nothing above.
+    expect(rovingTarget(nodes, "dad", "ArrowUp")).toBeNull();
+    expect(rovingTarget(nodes, "mom", "ArrowUp")).toBeNull();
+    expect(rovingTarget([nodes[0]], "solo", "ArrowDown")).toBeNull();
+  });
+
+  it("returns null for an unknown current id", () => {
+    expect(rovingTarget(nodes, "nobody", "ArrowRight")).toBeNull();
+  });
+});
+
+describe("panToFitRect", () => {
+  it("leaves the transform unchanged when the rect is already visible", () => {
+    const t = { x: 0, y: 0, scale: 1 };
+    const rect = { x: 10, y: 10, width: 20, height: 20 };
+    expect(panToFitRect(t, rect, 800, 600)).toBe(t);
+  });
+
+  it("pans minimally right when the rect sticks out left", () => {
+    const t = { x: -50, y: 0, scale: 1 };
+    const rect = { x: 0, y: 0, width: 20, height: 20 };
+    const panned = panToFitRect(t, rect, 800, 600);
+    expect(panned.x).toBe(0);
+    expect(panned.y).toBe(0);
+    expect(panned.scale).toBe(1);
+  });
+
+  it("pans minimally left when the rect sticks out right", () => {
+    const t = { x: 700, y: 0, scale: 1 };
+    const rect = { x: 0, y: 0, width: 160, height: 60 };
+    const panned = panToFitRect(t, rect, 800, 600);
+    expect(panned.x).toBe(700 + (800 - (700 + 160)));
+    expect(panned.y).toBe(0);
+  });
+
+  it("accounts for scale in both directions", () => {
+    const t = { x: 0, y: 0, scale: 2 };
+    const rect = { x: 390, y: 290, width: 20, height: 20 };
+    const panned = panToFitRect(t, rect, 800, 600);
+    // Screen rect is (780, 580)–(820, 620): needs 20 left, 20 up.
+    expect(panned.x).toBe(-20);
+    expect(panned.y).toBe(-20);
+  });
+
+  it("pans up when the rect is above the view", () => {
+    const t = { x: 0, y: -70, scale: 1 };
+    const rect = { x: 0, y: 0, width: 20, height: 20 };
+    expect(panToFitRect(t, rect, 800, 600).y).toBe(0);
+  });
+});
+
+describe("nextInstructionsId", () => {
+  it("returns unique ids for successive renderTree calls", () => {
+    const first = nextInstructionsId();
+    const second = nextInstructionsId();
+    expect(first).not.toBe(second);
+    expect(first.startsWith("tree-keyboard-instructions")).toBe(true);
+    expect(second.startsWith("tree-keyboard-instructions")).toBe(true);
   });
 });
 
