@@ -55,11 +55,11 @@ Commits without a recognized prefix skip the bump.
 
 ## Deploy
 
-The app is a static Vite build. When the `release` job in
-`.github/workflows/main.yml` creates a GitHub Release (triggered by a
-`fix/`, `feature/`, or `breaking-change/` commit prefix on `master`), the
-`.github/workflows/deploy.yml` workflow builds `dist/` and deploys it to
-GitHub Pages. Ordinary pushes to `master` run CI but do not deploy.
+The app is a static Vite build. Pages deploys happen in the release
+workflow: when the `release` job in `.github/workflows/main.yml` creates a
+GitHub Release (triggered by a `fix/`, `feature/`, or `breaking-change/`
+commit prefix on `master`), a `deploy` job builds `dist/` and deploys it to
+GitHub Pages. Ordinary pushes run CI only.
 
 One-time setup by the repo owner: **Settings → Pages → Source: GitHub
 Actions**. Without this, the first deploy fails.
