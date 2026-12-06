@@ -1,0 +1,211 @@
+name: "CI/CD Pipeline"
+on:
+  push:
+    branches:
+      - "**"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The actions are pinned to a full commit SHA, so a moved tag cannot change the code that runs. Dependabot
+  # (github-actions) keeps the pins and their version comments current.
+  ci:
+    # The organization ruleset requires a check with this name in every repository before a merge.
+    name: CI
+    # CI_RUNNER names the self-hosted runner scale set on the home lab cluster.
+    # Without the repository variable, the job uses GitHub-hosted runners.
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # This job runs the code of the npm packages, so its token can only read.
+    permissions:
+      contents: read
+    steps:
+      - uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1" # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      # npm ci fails when package-lock.json does not match package.json.
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Test
+        run: npm test
+      - name: Type check and build
+        run: npm run build
+
+  e2e:
+    needs: ci
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1" # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Install Chromium
+        run: npx playwright install chromium
+      - name: E2E tests
+        run: npm run test:e2e
+
+  # The release has the write token. It runs after the checks and runs no npm code, so a package cannot read or use
+  # the token.
+  release:
+    needs: [ci, e2e]
+    if: github.ref == 'refs/heads/master'
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    permissions:
+      contents: write
+    steps:
+      - uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Install jq
+        run: sudo apt-get update && sudo apt-get install -y jq --no-install-recommends
+      - name: Handle versioning
+        env:
+          REPOSITORY: ${{ github.repository }}
+          GIT_MSG: ${{ github.event.head_commit.message }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+
+          OUTPUT_FILE=$(mktemp)
+          # The token header comes on stdin (-H @-), so the token is never in the arguments of a process.
+          HTTP_CODE=$(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" | curl \
+          -s \
+          -o "$OUTPUT_FILE" \
+          -w "%{http_code}" \
+          -X GET \
+          -H @- \
+          -H "Accept: application/vnd.github.v3+json" \
+          -H "X-GitHub-Api-Version: 2022-11-28" \
+          "https://api.github.com/repos/${REPOSITORY}/releases/latest")
+          printf "Fetching %s latest version...\n\n" "$REPOSITORY"
+          printf "Finished with status code %s. Response:\n" "$HTTP_CODE"
+          cat "$OUTPUT_FILE"
+          if [[ ${HTTP_CODE} -ne 200 && ${HTTP_CODE} -ne 404 ]]; then
+              exit 1
+          fi
+          VERSION_BUMPED="false"
+          CURRENT_APP_VERSION="0.0.0"
+          if [[ ${HTTP_CODE} -eq 200 ]]; then
+              CURRENT_APP_VERSION=$(jq -r '.tag_name // empty' "$OUTPUT_FILE" | sed 's/^v//')
+              if [[ ! "$CURRENT_APP_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+                  printf "Invalid latest release tag: %s\n" "$CURRENT_APP_VERSION"
+                  exit 1
+              fi
+          fi
+          printf "\nCurrent %s version: %s\n" "$REPOSITORY" "$CURRENT_APP_VERSION"
+
+          printf "Commit message: %s\n\n" "$GIT_MSG"
+          printf "Calculating new version...\n"
+
+          # Explode the current version into an array, so each part can be bumped alone.
+          # Save the original IFS value so it can be restored later.
+          oIFS="$IFS"
+          IFS="."
+          read -r -a SPLITTED_CURRENT_VERSION <<< "$CURRENT_APP_VERSION"
+          IFS="$oIFS"
+          unset oIFS
+
+          oIFS="$IFS"
+          IFS="/"
+          read -r -a COMMIT_MESSAGE_PREFIX <<< "$GIT_MSG"
+          IFS="$oIFS"
+          unset oIFS
+
+          # Bump the version according to the prefix. Ignore a prefix that is not on the list.
+          if [[ "${COMMIT_MESSAGE_PREFIX[0]}" == "fix" ]]; then
+              SPLITTED_CURRENT_VERSION[2]=$((SPLITTED_CURRENT_VERSION[2]+1))
+          elif [[ "${COMMIT_MESSAGE_PREFIX[0]}" == "feature" ]]; then
+              SPLITTED_CURRENT_VERSION[1]=$((SPLITTED_CURRENT_VERSION[1]+1))
+              SPLITTED_CURRENT_VERSION[2]=0
+          elif [[ "${COMMIT_MESSAGE_PREFIX[0]}" == "breaking-change" ]]; then
+              SPLITTED_CURRENT_VERSION[0]=$((SPLITTED_CURRENT_VERSION[0]+1))
+              SPLITTED_CURRENT_VERSION[1]=0
+              SPLITTED_CURRENT_VERSION[2]=0
+          else
+              printf "Couldn't recognize the commit message prefix. Expected to begin with: 'breaking-change/', 'feature/' or 'fix/'. Got: '%s'. Ignoring..." "$GIT_MSG"
+          fi
+
+          NEW_VERSION=$(IFS='.'; echo "${SPLITTED_CURRENT_VERSION[*]}")
+          if [[ "$NEW_VERSION" != "$CURRENT_APP_VERSION" ]]; then
+              printf "New version: %s\n" "$NEW_VERSION"
+              printf "Setting VERSION_BUMPED flag...\n\n"
+              VERSION_BUMPED="true"
+          fi
+
+          echo "CURRENT_APP_VERSION=$CURRENT_APP_VERSION" >> "$GITHUB_ENV"
+          echo "NEW_VERSION=$NEW_VERSION" >> "$GITHUB_ENV"
+          echo "VERSION_BUMPED=$VERSION_BUMPED" >> "$GITHUB_ENV"
+      - name: Generate changelog & release
+        env:
+          REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+
+          echo "Generating changelog..."
+
+          mkdir -p ./project
+          touch ./project/CHANGELOG
+
+          printf "Current version: %s\n" "$CURRENT_APP_VERSION"
+          printf "New version: %s\n" "$NEW_VERSION"
+          printf "Version bumped flag: %s\n\n" "$VERSION_BUMPED"
+
+          if [[ $VERSION_BUMPED == "true" ]]; then
+            if [[ $CURRENT_APP_VERSION != 0.0.0 ]]; then
+                FILTER="v$CURRENT_APP_VERSION..HEAD"
+                printf "Will get commits from %s\n\n" "$FILTER"
+            fi
+            # shellcheck disable=SC2086
+            git log --pretty="%h - %s" $FILTER > ./project/CHANGELOG
+            printf "Will be using the following changelog: \n"
+            cat ./project/CHANGELOG
+
+            printf "\n\nCreating a new release on GitHub...\n"
+            printf "Repository: %s\n" "$REPOSITORY"
+            printf "New version: %s\n\n" "$NEW_VERSION"
+            PAYLOAD_FILE=$(mktemp)
+            jq -n \
+              --arg tag "v$NEW_VERSION" \
+              --arg sha "$GITHUB_SHA" \
+              --rawfile changelog ./project/CHANGELOG \
+              '{tag_name: $tag, target_commitish: $sha, name: $tag, body: ("### Changelog\n\nSince the last release:\n" + $changelog)}' > "$PAYLOAD_FILE"
+            OUTPUT_FILE=$(mktemp)
+            HTTP_CODE=$(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" | curl \
+            -s \
+            -o "$OUTPUT_FILE" \
+            -w "%{http_code}" \
+            -H @- \
+            -X POST \
+            -H "Accept: application/vnd.github.v3+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            -H "Content-Type: application/json" \
+            "https://api.github.com/repos/${REPOSITORY}/releases" \
+            --data-binary "@$PAYLOAD_FILE")
+            printf "Finished with status code %s. Response:\n" "$HTTP_CODE"
+            cat "$OUTPUT_FILE"
+
+            # Fail if the status code is lower than 200 or higher than 299
+            if [[ ${HTTP_CODE} -lt 200 || ${HTTP_CODE} -gt 299 ]]; then
+                exit 1
+            fi
+            exit 0
+          fi
+
+          printf "Version hasn't been bumped. Ignoring changelog & release creation..."
