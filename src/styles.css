@@ -29,14 +29,29 @@
   box-sizing: border-box;
 }
 
+html,
+body {
+  height: 100%;
+}
+
 body {
   margin: 0;
   padding: var(--space-4);
+  /* Full-viewport flex column: header natural, main fills the rest.
+     100dvh tracks mobile browser chrome; 100% is the fallback. */
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
   background: var(--paper);
   color: var(--ink);
   font-family: var(--font);
   font-size: 1rem;
   line-height: 1.5;
+}
+
+main {
+  flex: 1;
+  min-height: 0;
 }
 
 /* Typography hierarchy */
@@ -101,6 +116,7 @@ button:disabled {
 
 /* Header */
 .page-header {
+  flex: none;
   margin-bottom: var(--space-3);
 }
 
@@ -187,13 +203,16 @@ button:disabled {
   background: var(--primary-strong);
 }
 
-/* Panels: map / tree with side panel */
+/* Panels: map / tree with side panel; both fill main's height. */
 #map-panel,
 #tree-panel {
+  height: 100%;
+  /* Small viewports keep the panels usable instead of collapsing;
+     the page scrolls when the header wraps or the viewport is short. */
+  min-height: 20rem;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 20rem;
   gap: var(--space-3);
-  align-items: start;
 }
 
 /* display:grid above would override the hidden attribute. */
@@ -203,7 +222,8 @@ button:disabled {
 }
 
 #map {
-  height: 70vh;
+  height: 100%;
+  width: 100%;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow: hidden;
@@ -218,8 +238,14 @@ button:disabled {
   padding: var(--space-3);
 }
 
+/* Side panels fill their grid cell and scroll internally. */
+#map-panel aside,
+#person-panel {
+  min-height: 0;
+  overflow-y: auto;
+}
+
 #map-panel aside {
-  max-height: 70vh;
   display: flex;
   flex-direction: column;
 }
@@ -418,7 +444,9 @@ li[data-status="warn"] .badge {
 
 #tree-container {
   flex: 1;
-  height: 70vh;
+  height: 100%;
+  width: 100%;
+  min-height: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);

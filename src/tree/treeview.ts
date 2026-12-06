@@ -197,13 +197,15 @@ export function yearsLine(birthDate: string, deathDate: string): string {
 /**
  * SVG diagram with drag-pan and wheel-zoom (toward the cursor).
  * Click a node → onSelect(id); double-click → onFocus(id).
+ * Returns a refit handle: re-fits the viewport to the container's current
+ * size (e.g. after a window resize) without re-laying out the diagram.
  */
 export function renderTree(
   container: HTMLElement,
   diagram: KinshipDiagram,
   onSelect: (id: string) => void,
   onFocus: (id: string) => void,
-): void {
+): () => void {
   container.textContent = "";
   const positioned = layout(diagram.nodes, diagram.edges);
   const byId = new Map(positioned.map((p) => [p.node.id, p]));
@@ -263,6 +265,15 @@ export function renderTree(
     );
   }
   applyTransform();
+
+  const refit = (): void => {
+    transform = fitTransform(
+      fitRects,
+      svg.clientWidth || 800,
+      svg.clientHeight || 600,
+    );
+    applyTransform();
+  };
 
   // Family-group hulls first: soft rounded rectangles behind each spouse
   // unit and its children, tinted apart from the node fills.
@@ -530,6 +541,7 @@ export function renderTree(
   }
   // Exactly one node starts in the tab order.
   setRoving(rovingId);
+  return refit;
 }
 
 /**

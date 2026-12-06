@@ -31,6 +31,10 @@ const demoNotice = document.querySelector<HTMLElement>("#demo-notice")!;
 
 let gedcom: GedcomData | null = null;
 let currentPlaces: MapPlace[] = [];
+let currentMap: ReturnType<typeof renderMap> | null = null;
+// Refit handle for the current tree diagram (see renderTree); cleared
+// whenever the diagram is torn down or not drawn.
+let refitTree: (() => void) | null = null;
 // Counts loadGedcom calls so a stale load (e.g. the startup demo still
 // geocoding) cannot redraw over a file the user loaded afterwards.
 let loadCount = 0;
@@ -41,6 +45,7 @@ async function loadGedcom(text: string): Promise<void> {
   gedcom = parseGedcom(text);
   // Clear stale diagrams and search state from a previously loaded file.
   treeEl.textContent = "";
+  refitTree = null;
   personPanel.textContent = "";
   searchInput.value = "";
   searchResults.textContent = "";
@@ -99,6 +104,17 @@ function showTab(tab: "map" | "tree"): void {
   tabTreeBtn.classList.toggle("active", !onMap);
 }
 
+// Viewport resize: re-fit only the visible panel's viewport (tree view or
+// Leaflet map), debounced; the diagram layout itself never re-runs.
+let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (treePanel.hidden) currentMap?.invalidateSize();
+    else refitTree?.();
+  }, 150);
+});
+
 // Person search: type a name, pick a result, open the tree with that root.
 searchInput.addEventListener("input", () => {
   searchResults.textContent = "";
@@ -142,7 +158,7 @@ function openTree(personId: string): void {
 
 function drawTree(personId: string): void {
   if (!gedcom) return;
-  renderTree(
+  refitTree = renderTree(
     treeEl,
     buildKinship(gedcom, personId),
     (id) => renderPersonPanel(id),
@@ -235,7 +251,7 @@ function detailList(items: string[]): HTMLElement {
 function redraw(places: MapPlace[] = currentPlaces, resetView = false): void {
   currentPlaces = places;
   // resetView only for a new file; marker updates keep the current view.
-  renderMap(mapEl, places, { resetView });
+  currentMap = renderMap(mapEl, places, { resetView });
   renderList(listEl, places);
 }
 
