@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { Family, GedcomData, Individual } from "../gedcom";
-import { buildKinship } from "./kinship";
+import { buildKinship, type KinshipEdge, type KinshipNode } from "./kinship";
 import {
   COL_W,
   NODE_H,
   NODE_W,
   ROW_H,
   layout,
-  resolveX,
   type PositionedNode,
 } from "./layout";
 
@@ -263,16 +262,49 @@ describe("multi-partner layout", () => {
   });
 });
 
-describe("resolveX", () => {
-  it("centers a unit on the desired center when there is room", () => {
-    expect(resolveX(100, 40, 0)).toBe(80);
+// Regression for M1: when a hub's best partner was already placed in an
+// earlier unit, the hub must not pull that partner back in. Row order
+// H2, P, Q, H with spouse edges H2-P, H2-Q, P-H: unit [P, H2, Q] forms
+// first; H's unit must skip the used P instead of re-placing it.
+function usedPartnerData(): { nodes: KinshipNode[]; edges: KinshipEdge[] } {
+  const ids = ["H2", "P", "Q", "H"];
+  const nodes: KinshipNode[] = ids.map((id) => ({
+    id,
+    person: person(id),
+    generation: 0,
+    role: "spouse",
+  }));
+  const spouse = (from: string, to: string): KinshipEdge => ({
+    from,
+    to,
+    kind: "spouse",
   });
+  const edges: KinshipEdge[] = [
+    spouse("H2", "P"),
+    spouse("H2", "Q"),
+    spouse("P", "H"),
+  ];
+  return { nodes, edges };
+}
 
-  it("never places a unit left of the cursor", () => {
-    expect(resolveX(10, 40, 50)).toBe(50);
-  });
-
-  it("places units without a desired center at the cursor", () => {
-    expect(resolveX(null, 40, 70)).toBe(70);
+describe("multi-partner layout regressions", () => {
+  it("does not re-place a partner already placed in an earlier unit", () => {
+    const { nodes, edges } = usedPartnerData();
+    const positioned = layout(nodes, edges);
+    assertNoOverlaps(positioned);
+    const byId = new Map(positioned.map((p) => [p.node.id, p]));
+    // First unit [P, H2, Q] stays intact at the row start: H2 is the hub
+    // between P and Q. A re-placement of P would move H2 right of Q.
+    expect(byId.get("P")!.x).toBe(0);
+    expect(byId.get("H2")!.x).toBe(COL_W);
+    expect(byId.get("Q")!.x).toBe(2 * COL_W);
+    // H2-P and H2-Q spouse edges are one column apart, not stretched.
+    expect(Math.abs(byId.get("H2")!.x - byId.get("P")!.x)).toBe(COL_W);
+    expect(Math.abs(byId.get("H2")!.x - byId.get("Q")!.x)).toBe(COL_W);
+    // Each node sits exactly once: distinct slots, contiguous from the
+    // row start (a re-placed member would leave a hole and shift others).
+    const xs = positioned.map((p) => p.x).sort((a, b) => a - b);
+    expect(new Set(xs).size).toBe(xs.length);
+    xs.forEach((x, i) => expect(x).toBe(i * COL_W));
   });
 });

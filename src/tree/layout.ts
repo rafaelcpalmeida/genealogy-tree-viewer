@@ -16,21 +16,6 @@ export interface PositionedNode {
 }
 
 /**
- * Pure collision-resolution math: place a unit of `width` pixels so its
- * center sits at `desiredCenter` when known, never left of `cursor`.
- * Returns the unit's left edge.
- */
-export function resolveX(
-  desiredCenter: number | null,
-  width: number,
-  cursor: number,
-): number {
-  return desiredCenter === null
-    ? cursor
-    : Math.max(desiredCenter - width / 2, cursor);
-}
-
-/**
  * One row per generation, no overlaps, every partner of a person placed
  * adjacent to them (hub in the middle, partners either side in spouse-edge
  * order). Each unit is centered over the midpoints of the couples and single
@@ -92,7 +77,10 @@ export function layout(
       }
       const hub = byId.get(bestId)!;
       const hubPartners = (partnersOf.get(hub.id) ?? []).filter(
-        (id) => id !== hub.id && byId.get(id)?.generation === gen,
+        (id) =>
+          id !== hub.id &&
+          byId.get(id)?.generation === gen &&
+          !used.has(id),
       );
       const unit: KinshipNode[] = [];
       const mid = Math.floor(hubPartners.length / 2);
@@ -116,6 +104,9 @@ export function layout(
         unit.findIndex((n) => n.id === id) * COL_W + NODE_W / 2;
       // Each placed child of a unit member pulls the unit toward the
       // midpoint of its present parents (or straight over a single parent).
+      // shortcut: with ≥3 partners each having children, children sit off
+      // their couple's center by the averaging compromise; upgrade to a
+      // constraint-solver layout if exact child placement is ever required.
       const centers: number[] = [];
       for (const member of unit) {
         for (const [childId, parentIds] of parentsOf) {
