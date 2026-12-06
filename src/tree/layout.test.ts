@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Family, GedcomData, Individual } from "../gedcom";
+import { parseGedcom } from "../gedcom";
+import { demoGed } from "../demo";
 import { buildKinship, type KinshipEdge, type KinshipNode } from "./kinship";
 import {
   COL_W,
@@ -11,6 +13,7 @@ import {
   familyBusPlan,
   familyGroups,
   layout,
+  type FamilyGroup,
   type PositionedNode,
 } from "./layout";
 
@@ -430,25 +433,27 @@ describe("familyGroups", () => {
     return { nodes, edges };
   }
 
-  it("draws one hull per spouse unit, including its children", () => {
+  it("draws one hull per spouse unit, wrapping only the spouses", () => {
     const { nodes, edges } = twoCouples();
     const positioned = layout(nodes, edges);
     const groups = familyGroups(positioned, edges);
     expect(groups).toHaveLength(2);
-    // The A+B hull spans the couple and their placed child C.
+    // The A+B hull wraps the couple alone: their child C is not in it.
     const ab = groups.find(
-      (g) => g.ids.includes("A") && g.ids.includes("B") && g.ids.includes("C"),
+      (g) => g.ids.includes("A") && g.ids.includes("B"),
     );
     expect(ab).toBeDefined();
+    expect(ab!.ids.slice().sort()).toEqual(["A", "B"]);
     const posOf = new Map(positioned.map((p) => [p.node.id, p]));
-    // Hull bounding box covers every member node.
-    for (const id of ["A", "B", "C"]) {
-      const p = posOf.get(id)!;
-      expect(ab!.x).toBeLessThanOrEqual(p.x);
-      expect(ab!.y).toBeLessThanOrEqual(p.y);
-      expect(ab!.x + ab!.width).toBeGreaterThanOrEqual(p.x + NODE_W);
-      expect(ab!.y + ab!.height).toBeGreaterThanOrEqual(p.y + NODE_H);
-    }
+    // Hull bounding box is the couple's row plus padding, stopping above
+    // the child's row.
+    const a = posOf.get("A")!;
+    const b = posOf.get("B")!;
+    expect(ab!.x).toBe(a.x - 10);
+    expect(ab!.y).toBe(a.y - 10);
+    expect(ab!.x + ab!.width).toBe(b.x + NODE_W + 10);
+    expect(ab!.y + ab!.height).toBe(a.y + NODE_H + 10);
+    expect(ab!.y + ab!.height).toBeLessThan(posOf.get("C")!.y);
   });
 
   it("gives a childless couple a hull around the couple alone", () => {
@@ -462,9 +467,28 @@ describe("familyGroups", () => {
     const posOf = new Map(positioned.map((p) => [p.node.id, p]));
     const d = posOf.get("D")!;
     const e = posOf.get("E")!;
-    expect(de!.y).toBe(Math.min(d.y, e.y) - 16);
+    expect(de!.y).toBe(Math.min(d.y, e.y) - 10);
     // Hull height is one node row plus padding (no children row).
-    expect(de!.height).toBe(NODE_H + 32);
+    expect(de!.height).toBe(NODE_H + 20);
+  });
+
+  // Regression: a person who is a child in one family and a spouse in another
+  // used to sit inside two hulls, so the hull rects overlapped. Hulls now
+  // wrap only spouse units; check every demo GEDCOM individual as root.
+  it("keeps hull rects disjoint for every demo GEDCOM root", () => {
+    const data = parseGedcom(demoGed);
+    const strictOverlap = (a: FamilyGroup, b: FamilyGroup): boolean =>
+      Math.min(a.x + a.width, b.x + b.width) > Math.max(a.x, b.x) &&
+      Math.min(a.y + a.height, b.y + b.height) > Math.max(a.y, b.y);
+    for (const rootId of Object.keys(data.individuals)) {
+      const { nodes, edges } = buildKinship(data, rootId);
+      const hulls = familyGroups(layout(nodes, edges), edges);
+      for (let i = 0; i < hulls.length; i++) {
+        for (let j = i + 1; j < hulls.length; j++) {
+          expect(strictOverlap(hulls[i], hulls[j]), rootId).toBe(false);
+        }
+      }
+    }
   });
 });
 describe("familyBusPlan", () => {
