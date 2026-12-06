@@ -4,40 +4,37 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Genealogy Tree Viewer</title>
-    <style>
-      body { font-family: system-ui, sans-serif; margin: 1rem; }
-      nav button { margin-right: 0.5rem; }
-      nav button.active { font-weight: bold; }
-      #map { height: 70vh; }
-      #tree-panel { display: flex; gap: 1rem; }
-      /* display:flex above would override the hidden attribute. */
-      #tree-panel[hidden] { display: none; }
-      #tree-container { flex: 1; height: 70vh; border: 1px solid #ccc; }
-      #person-panel { width: 16rem; }
-      #search-results { list-style: none; padding: 0; }
-      #search-results button { border: none; background: none; cursor: pointer; text-decoration: underline; }
-      [data-status="ok"] { color: green; }
-      [data-status="warn"] { color: #b35900; }
-    </style>
   </head>
   <body>
-    <h1>Genealogy Tree Viewer</h1>
-    <input id="file-input" type="file" accept=".ged,.txt" />
-    <p id="demo-notice">Demo data. Load your own GEDCOM file to replace it.</p>
-    <nav>
-      <button id="tab-map" type="button" class="active">Map</button>
-      <button id="tab-tree" type="button" disabled>Tree</button>
-    </nav>
+    <header class="page-header">
+      <h1>Genealogy Tree Viewer</h1>
+      <p class="subtitle">
+        Explore a GEDCOM file on the map, or browse the family diagram.
+      </p>
+      <div class="toolbar">
+        <label class="file-button">
+          Load GEDCOM file
+          <input id="file-input" type="file" accept=".ged,.txt" />
+        </label>
+        <p id="demo-notice" class="callout">
+          Demo data. Load your own GEDCOM file to replace it.
+        </p>
+      </div>
+      <nav class="tabs">
+        <button id="tab-map" type="button" class="active">Map</button>
+        <button id="tab-tree" type="button" disabled>Tree</button>
+      </nav>
+    </header>
     <main>
       <section id="map-panel">
         <div id="map"></div>
-        <aside>
+        <aside class="card">
           <h2>Places</h2>
           <ul id="places-list"></ul>
         </aside>
       </section>
       <section id="tree-panel" hidden>
-        <div>
+        <div class="tree-main">
           <input
             id="person-search"
             type="search"
@@ -46,7 +43,7 @@
           <ul id="search-results"></ul>
           <div id="tree-container"></div>
         </div>
-        <aside id="person-panel"></aside>
+        <aside id="person-panel" class="card"></aside>
       </section>
     </main>
     <script type="module" src="/src/main.ts"></script>
