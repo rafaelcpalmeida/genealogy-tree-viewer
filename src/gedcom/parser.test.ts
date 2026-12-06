@@ -60,7 +60,8 @@ describe("parseGedcom", () => {
           deathPlace: "",
           deathDate: "",
           familyAsChild: "",
-          familiesAsSpouse: [],
+          // Backfilled from the FAM record: the individual has no FAMS tag.
+          familiesAsSpouse: ["F1"],
         },
         I3: {
           id: "I3",
@@ -104,5 +105,26 @@ describe("parseGedcom", () => {
   it("maps unknown sex values to U", () => {
     const data = parseGedcom("0 @I1@ INDI\r\n1 SEX X\r\n");
     expect(data.individuals["I1"]?.sex).toBe("U");
+  });
+
+  it("backfills family links from FAM records missing reciprocal tags", () => {
+    const data = parseGedcom(
+      [
+        "0 @I1@ INDI",
+        "1 NAME /Doe, John/",
+        "0 @I2@ INDI",
+        "1 NAME /Doe, Jane/",
+        "0 @I3@ INDI",
+        "1 NAME /Doe, Junior/",
+        "0 @F1@ FAM",
+        "1 HUSB @I1@",
+        "1 CHID @I3@",
+      ].join("\r\n"),
+    );
+    // Husband gets the family via HUSB; child via CHID, despite no FAMS/FAMC.
+    expect(data.individuals["I1"]?.familiesAsSpouse).toEqual(["F1"]);
+    expect(data.individuals["I3"]?.familyAsChild).toBe("F1");
+    // Wife is not listed in the FAM record, so nothing is backfilled.
+    expect(data.individuals["I2"]?.familiesAsSpouse).toEqual([]);
   });
 });

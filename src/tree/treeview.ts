@@ -123,10 +123,12 @@ export function renderTree(
   let dragging = false;
   let dragged = false;
   let last: { x: number; y: number } | null = null;
+  let moved = 0; // Accumulated pointer travel since pointerdown.
 
   svg.addEventListener("pointerdown", (e) => {
     dragging = true;
     dragged = false;
+    moved = 0;
     last = { x: e.clientX, y: e.clientY };
     svg.setPointerCapture(e.pointerId);
     svg.style.cursor = "grabbing";
@@ -135,7 +137,8 @@ export function renderTree(
     if (!dragging || !last) return;
     const dx = e.clientX - last.x;
     const dy = e.clientY - last.y;
-    if (Math.abs(dx) + Math.abs(dy) > 3) dragged = true;
+    moved += Math.abs(dx) + Math.abs(dy);
+    if (moved > 3) dragged = true;
     transform = panBy(transform, dx, dy);
     last = { x: e.clientX, y: e.clientY };
     applyTransform();
@@ -144,7 +147,17 @@ export function renderTree(
     dragging = false;
     last = null;
     svg.style.cursor = "grab";
-    svg.releasePointerCapture(e.pointerId);
+    // Capture may already be lost (e.g. browser took over); don't throw.
+    try {
+      svg.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  });
+  svg.addEventListener("pointercancel", () => {
+    dragging = false;
+    last = null;
+    svg.style.cursor = "grab";
   });
   svg.addEventListener(
     "wheel",
@@ -227,16 +240,19 @@ function fitTransform(
   const width = svg.clientWidth || 800;
   const height = svg.clientHeight || 600;
   if (positioned.length === 0) return { x: 0, y: 0, scale: 1 };
-  const minX = Math.min(...positioned.map((p) => p.x));
-  const maxX = Math.max(...positioned.map((p) => p.x + NODE_W));
-  const minY = Math.min(...positioned.map((p) => p.y));
-  const maxY = Math.max(...positioned.map((p) => p.y + NODE_H));
+  // reduce, not spread: Math.min(...array) throws RangeError on huge arrays.
+  const minX = positioned.reduce((m, p) => Math.min(m, p.x), Infinity);
+  const maxX = positioned.reduce((m, p) => Math.max(m, p.x + NODE_W), -Infinity);
+  const minY = positioned.reduce((m, p) => Math.min(m, p.y), Infinity);
+  const maxY = positioned.reduce((m, p) => Math.max(m, p.y + NODE_H), -Infinity);
   const diagramW = maxX - minX;
   const diagramH = maxY - minY;
   const scale = Math.min(
-    1,
-    (width - 2 * GAP_X) / diagramW,
-    (height - 2 * GAP_X) / diagramH,
+    MAX_SCALE,
+    Math.max(
+      MIN_SCALE,
+      Math.min(1, (width - 2 * GAP_X) / diagramW, (height - 2 * GAP_X) / diagramH),
+    ),
   );
   return {
     scale,
