@@ -326,6 +326,121 @@ export function familyGroups(
   return groups;
 }
 
+/** One family's bus routing: a stub from the parents' midpoint down to a
+ *  horizontal bus, with vertical drops to each routed child. Pure geometry. */
+export interface FamilyBusRoute {
+  /** x of the vertical stub from the parents' midpoint. */
+  stubX: number;
+  /** y the stub starts at: bottom of the parents' row. */
+  stubY: number;
+  /** y of the horizontal bus line. */
+  busY: number;
+  /** Horizontal extent of the bus line. */
+  busMinX: number;
+  busMaxX: number;
+  /** Vertical drops from the bus to each routed child's top center. */
+  drops: { x: number; toY: number }[];
+}
+
+/** Direct parent→child vertical line for a single-parent aligned child. */
+export interface DirectLine {
+  x: number;
+  fromY: number;
+  toY: number;
+}
+
+export interface FamilyBusPlan {
+  /** Single-parent children whose parent is horizontally aligned. */
+  direct: DirectLine[];
+  /** Bus routes for every other child, one per parent set. */
+  buses: FamilyBusRoute[];
+}
+
+function busRoute(
+  stubX: number,
+  stubY: number,
+  childTops: { x: number; toY: number }[],
+): FamilyBusRoute {
+  const childTopY = Math.min(...childTops.map((d) => d.toY));
+  const xs = [stubX, ...childTops.map((d) => d.x)];
+  return {
+    stubX,
+    stubY,
+    busY: (stubY + childTopY) / 2,
+    busMinX: Math.min(...xs),
+    busMaxX: Math.max(...xs),
+    drops: childTops,
+  };
+}
+
+/**
+ * Bus routing for parent-child edges: children sharing a placed parent set
+ * get one stub from the parents' midpoint down to a horizontal bus between
+ * the rows, plus vertical drops to each child — so parent-child connections
+ * never cross. A child with exactly one placed parent gets a direct line
+ * when aligned, else its own stub + bus at the parent's x. Pure and
+ * deterministic.
+ */
+export function familyBusPlan(
+  positioned: PositionedNode[],
+  edges: KinshipEdge[],
+): FamilyBusPlan {
+  const kin = buildKinshipMaps(positioned.map((p) => p.node), edges);
+  const posOf = new Map(positioned.map((p) => [p.node.id, p]));
+
+  // Group children by their placed-parent set, so a couple's stub sits
+  // between the actual parent nodes.
+  const groups = new Map<
+    string,
+    { parents: PositionedNode[]; kids: PositionedNode[] }
+  >();
+  for (const p of positioned) {
+    const parents = (kin.parentsOf.get(p.node.id) ?? [])
+      .map((pid) => posOf.get(pid))
+      .filter((parent): parent is PositionedNode => parent !== undefined);
+    if (parents.length === 0) continue;
+    const key = parents
+      .map((parent) => parent.node.id)
+      .sort()
+      .join("|");
+    const group = groups.get(key) ?? { parents, kids: [] };
+    group.kids.push(p);
+    groups.set(key, group);
+  }
+
+  const direct: DirectLine[] = [];
+  const buses: FamilyBusRoute[] = [];
+  for (const { parents, kids } of groups.values()) {
+    if (parents.length === 1) {
+      const parent = parents[0];
+      const pc = parent.x + NODE_W / 2;
+      for (const kid of kids) {
+        const kidCx = kid.x + NODE_W / 2;
+        if (pc === kidCx) {
+          direct.push({ x: kidCx, fromY: parent.y + NODE_H, toY: kid.y });
+        } else {
+          buses.push(
+            busRoute(pc, parent.y + NODE_H, [{ x: kidCx, toY: kid.y }]),
+          );
+        }
+      }
+      continue;
+    }
+    const stubY = Math.max(...parents.map((parent) => parent.y)) + NODE_H;
+    const stubX =
+      parents.reduce((a, parent) => a + parent.x + NODE_W / 2, 0) /
+      parents.length;
+    buses.push(
+      busRoute(
+        stubX,
+        stubY,
+        kids.map((kid) => ({ x: kid.x + NODE_W / 2, toY: kid.y })),
+      ),
+    );
+  }
+  return { direct, buses };
+}
+
 interface Pt {
   x: number;
   y: number;
