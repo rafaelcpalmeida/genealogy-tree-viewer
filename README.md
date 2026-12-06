@@ -2,6 +2,27 @@
 
 A browser-only viewer that renders a family tree from a GEDCOM file.
 
+## How to use
+
+1. **Load a GEDCOM**: click the file input and pick a `.ged` or `.txt` file
+   (UTF-8). The map and places list fill in once geocoding finishes.
+2. **Map tab**: every place with a birth or death location gets a marker.
+   Open a popup to see the people tied to that place; the **Show tree**
+   button switches to the tree tab with that person as the root.
+
+## Tree view
+
+1. **Open the Tree tab**: it enables once a GEDCOM file is loaded.
+2. **Search a person**: type a name into the search box, pick a person from
+   the filtered results, and the family diagram opens with them as the root:
+   ancestors above, descendants below, siblings and spouses on the root's
+   generation. Drag to pan, scroll to zoom toward the cursor.
+3. **Details and focus**: click a person for their details in the side panel
+   (name, sex, birth/death, family links); **Focus here** (or double-click a
+   node) re-roots the diagram on that person.
+
+Scope note: spouses are shown; the spouses' own parents are not.
+
 ## Run it
 
 ```sh
