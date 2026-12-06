@@ -28,6 +28,49 @@ export function panBy(t: Transform, dx: number, dy: number): Transform {
   return { x: t.x + dx, y: t.y + dy, scale: t.scale };
 }
 
+export interface TreeKeyModifiers {
+  shift?: boolean;
+}
+
+/** Pure key-to-action mapping for the tree view; null means "not handled". */
+export type TreeKeyAction =
+  | { type: "pan"; dx: number; dy: number }
+  | { type: "zoom-in" }
+  | { type: "zoom-out" }
+  | { type: "fit" }
+  | { type: "select" };
+
+/** One node-width per press; shift multiplies the step. */
+export function treeKeyAction(
+  key: string,
+  modifiers: TreeKeyModifiers = {},
+): TreeKeyAction | null {
+  const step = NODE_W * (modifiers.shift ? 4 : 1);
+  switch (key) {
+    case "ArrowLeft":
+      return { type: "pan", dx: step, dy: 0 };
+    case "ArrowRight":
+      return { type: "pan", dx: -step, dy: 0 };
+    case "ArrowUp":
+      return { type: "pan", dx: 0, dy: step };
+    case "ArrowDown":
+      return { type: "pan", dx: 0, dy: -step };
+    case "+":
+    case "=":
+      return { type: "zoom-in" };
+    case "-":
+    case "_":
+      return { type: "zoom-out" };
+    case "0":
+      return { type: "fit" };
+    case "Enter":
+    case " ":
+      return { type: "select" };
+    default:
+      return null;
+  }
+}
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 function el<K extends keyof SVGElementTagNameMap>(
@@ -65,12 +108,35 @@ export function renderTree(
   const positioned = layout(diagram.nodes, diagram.edges);
   const byId = new Map(positioned.map((p) => [p.node.id, p]));
 
-  const svg = el("svg", { width: "100%", height: "100%" });
+  const svg = el("svg", {
+    width: "100%",
+    height: "100%",
+    role: "application",
+    "aria-label": "Family tree diagram",
+    tabindex: "0",
+  });
   svg.style.display = "block";
   svg.style.cursor = "grab";
   const viewport = el("g", {});
   svg.append(viewport);
-  container.append(svg);
+
+  const instructionsId = "tree-keyboard-instructions";
+  const instructions = document.createElement("div");
+  instructions.id = instructionsId;
+  instructions.textContent =
+    "Family tree diagram. Use Tab to move between people and Enter or " +
+    "Space to select one. Arrow keys pan the view. Plus and minus zoom, " +
+    "zero fits the view.";
+  Object.assign(instructions.style, {
+    position: "absolute",
+    width: "1px",
+    height: "1px",
+    overflow: "hidden",
+    clip: "rect(0 0 0 0)",
+    whiteSpace: "nowrap",
+  });
+  svg.setAttribute("aria-describedby", instructionsId);
+  container.append(instructions, svg);
 
   let transform: Transform = fitTransform(positioned, svg);
 
@@ -119,6 +185,35 @@ export function renderTree(
       }),
     );
   }
+
+  // Id of the node that currently has keyboard focus, for Enter/Space select.
+  let focusedId: string | null = null;
+
+  svg.addEventListener("keydown", (e) => {
+    const action = treeKeyAction(e.key, { shift: e.shiftKey });
+    if (!action) return;
+    e.preventDefault();
+    switch (action.type) {
+      case "pan":
+        transform = panBy(transform, action.dx, action.dy);
+        break;
+      case "zoom-in":
+      case "zoom-out": {
+        const factor = action.type === "zoom-in" ? 1.1 : 1 / 1.1;
+        const cx = (svg.clientWidth || 800) / 2;
+        const cy = (svg.clientHeight || 600) / 2;
+        transform = zoomAtPoint(transform, factor, cx, cy);
+        break;
+      }
+      case "fit":
+        transform = fitTransform(positioned, svg);
+        break;
+      case "select":
+        if (focusedId !== null) onSelect(focusedId);
+        break;
+    }
+    applyTransform();
+  });
 
   let dragging = false;
   let dragged = false;
@@ -176,21 +271,43 @@ export function renderTree(
     { passive: false },
   );
 
+  // Layout order (input order within rows) gives the deterministic tab order.
   for (const p of positioned) {
+    const baseStroke = p.node.role === "root" ? "#d99a2b" : "#999";
     const g = el("g", {
       transform: `translate(${p.x} ${p.y})`,
       cursor: "pointer",
+      tabindex: "0",
+      role: "button",
     });
-    g.append(
-      el("rect", {
-        width: String(NODE_W),
-        height: String(NODE_H),
-        rx: "10",
-        fill: p.node.role === "root" ? "#fff3d6" : "#ffffff",
-        stroke: p.node.role === "root" ? "#d99a2b" : "#999",
-        "stroke-width": "1.5",
-      }),
+    const years = yearsLine(p.node.person.birthDate, p.node.person.deathDate);
+    g.setAttribute(
+      "aria-label",
+      `${p.node.person.name || p.node.id}` +
+        (years ? `, ${years}` : "") +
+        `, ${p.node.role}`,
     );
+    const rect = el("rect", {
+      width: String(NODE_W),
+      height: String(NODE_H),
+      rx: "10",
+      fill: p.node.role === "root" ? "#fff3d6" : "#ffffff",
+      stroke: baseStroke,
+      "stroke-width": "1.5",
+    });
+    g.append(rect);
+    // High-contrast focus ring via SVG stroke (CSS outline is unreliable on
+    // SVG elements across browsers).
+    g.addEventListener("focus", () => {
+      focusedId = p.node.id;
+      rect.setAttribute("stroke", "#155ee0");
+      rect.setAttribute("stroke-width", "3");
+    });
+    g.addEventListener("blur", () => {
+      if (focusedId === p.node.id) focusedId = null;
+      rect.setAttribute("stroke", baseStroke);
+      rect.setAttribute("stroke-width", "1.5");
+    });
     const name = el(
       "text",
       {
@@ -202,10 +319,6 @@ export function renderTree(
     );
     name.textContent = p.node.person.name || p.node.id;
     g.append(name);
-    const years = yearsLine(
-      p.node.person.birthDate,
-      p.node.person.deathDate,
-    );
     if (years) {
       const yearsEl = el(
         "text",
