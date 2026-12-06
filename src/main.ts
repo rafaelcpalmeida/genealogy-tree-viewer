@@ -1,5 +1,4 @@
 import "leaflet/dist/leaflet.css";
-import type L from "leaflet";
 import { decodeGedcom } from "./gedcom/decode";
 import { parseGedcom, type GedcomData } from "./gedcom";
 import { geocodePlace } from "./map/geocode";
@@ -29,7 +28,6 @@ const personPanel = document.querySelector<HTMLElement>("#person-panel")!;
 
 let gedcom: GedcomData | null = null;
 let currentPlaces: MapPlace[] = [];
-let currentMap: L.Map | null = null;
 
 fileInput.addEventListener("change", async () => {
   const file = fileInput.files?.[0];
@@ -61,7 +59,7 @@ fileInput.addEventListener("change", async () => {
     });
   }
 
-  redraw(places);
+  redraw(places, true);
 });
 
 // Tabs
@@ -205,10 +203,10 @@ function detailList(items: string[]): HTMLElement {
   return ul;
 }
 
-function redraw(places: MapPlace[] = currentPlaces): void {
+function redraw(places: MapPlace[] = currentPlaces, resetView = false): void {
   currentPlaces = places;
-  currentMap?.remove();
-  currentMap = renderMap(mapEl, places);
+  // resetView only for a new file; marker updates keep the current view.
+  renderMap(mapEl, places, { resetView });
   renderList(listEl, places);
 }
 
