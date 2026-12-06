@@ -28,33 +28,28 @@ export function panBy(t: Transform, dx: number, dy: number): Transform {
   return { x: t.x + dx, y: t.y + dy, scale: t.scale };
 }
 
-export interface TreeKeyModifiers {
-  shift?: boolean;
-}
+export type RovingDirection =
+  | "ArrowLeft"
+  | "ArrowRight"
+  | "ArrowUp"
+  | "ArrowDown";
 
 /** Pure key-to-action mapping for the tree view; null means "not handled". */
 export type TreeKeyAction =
-  | { type: "pan"; dx: number; dy: number }
+  | { type: "roving"; direction: RovingDirection }
   | { type: "zoom-in" }
   | { type: "zoom-out" }
   | { type: "fit" }
   | { type: "select" };
 
-/** One node-width per press; shift multiplies the step. */
-export function treeKeyAction(
-  key: string,
-  modifiers: TreeKeyModifiers = {},
-): TreeKeyAction | null {
-  const step = NODE_W * (modifiers.shift ? 4 : 1);
+/** Arrow keys move focus between nodes (roving tabindex); the rest are view actions. */
+export function treeKeyAction(key: string): TreeKeyAction | null {
   switch (key) {
     case "ArrowLeft":
-      return { type: "pan", dx: step, dy: 0 };
     case "ArrowRight":
-      return { type: "pan", dx: -step, dy: 0 };
     case "ArrowUp":
-      return { type: "pan", dx: 0, dy: step };
     case "ArrowDown":
-      return { type: "pan", dx: 0, dy: -step };
+      return { type: "roving", direction: key };
     case "+":
     case "=":
       return { type: "zoom-in" };
@@ -69,6 +64,96 @@ export function treeKeyAction(
     default:
       return null;
   }
+}
+
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Minimum pan that keeps a world-space rect fully inside the view.
+ * Returns the transform unchanged when the rect is already visible.
+ */
+export function panToFitRect(
+  t: Transform,
+  rect: Rect,
+  viewWidth: number,
+  viewHeight: number,
+): Transform {
+  const left = t.x + rect.x * t.scale;
+  const top = t.y + rect.y * t.scale;
+  const right = left + rect.width * t.scale;
+  const bottom = top + rect.height * t.scale;
+  let dx = 0;
+  let dy = 0;
+  if (right > viewWidth) dx = viewWidth - right;
+  else if (left < 0) dx = -left;
+  if (bottom > viewHeight) dy = viewHeight - bottom;
+  else if (top < 0) dy = -top;
+  return dx === 0 && dy === 0 ? t : { ...t, x: t.x + dx, y: t.y + dy };
+}
+
+/** Minimal node record for roving-focus math: id, generation, and position. */
+export interface RovingNode {
+  id: string;
+  generation: number;
+  x: number;
+  y: number;
+}
+
+/**
+ * Target id for an arrow key under the roving tabindex model, or null when
+ * there is no node in that direction. Left/Right move to the previous/next
+ * node in the same generation row; Up/Down move to the horizontally nearest
+ * node in the nearest generation row above/below. Ties break by row order.
+ */
+export function rovingTarget(
+  nodes: RovingNode[],
+  currentId: string,
+  direction: RovingDirection,
+): string | null {
+  const current = nodes.find((n) => n.id === currentId);
+  if (!current) return null;
+  const currentCenter = current.x + NODE_W / 2;
+  if (direction === "ArrowLeft" || direction === "ArrowRight") {
+    // Row order: sorted by x, ties broken by input order.
+    const row = nodes
+      .map((n, index) => ({ n, index }))
+      .filter((e) => e.n.generation === current.generation)
+      .sort((a, b) => a.n.x - b.n.x || a.index - b.index);
+    const idx = row.findIndex((e) => e.n.id === currentId);
+    const target = direction === "ArrowRight" ? row[idx + 1] : row[idx - 1];
+    return target ? target.n.id : null;
+  }
+  // Up/Down: nearest row strictly above (smaller y) or below (larger y).
+  const above = direction === "ArrowUp";
+  const pool = nodes.filter((n) => (above ? n.y < current.y : n.y > current.y));
+  if (pool.length === 0) return null;
+  const edgeY = above
+    ? Math.max(...pool.map((n) => n.y))
+    : Math.min(...pool.map((n) => n.y));
+  const edgeRow = pool.filter((n) => n.y === edgeY);
+  let best = edgeRow[0];
+  let bestDist = Math.abs(best.x + NODE_W / 2 - currentCenter);
+  for (const n of edgeRow) {
+    const dist = Math.abs(n.x + NODE_W / 2 - currentCenter);
+    // Strict < keeps the first node in row order on ties.
+    if (dist < bestDist) {
+      best = n;
+      bestDist = dist;
+    }
+  }
+  return best.id;
+}
+
+let instructionsSeq = 0;
+
+/** Unique id per renderTree call, so multiple trees don't collide. */
+export function nextInstructionsId(): string {
+  return `tree-keyboard-instructions-${++instructionsSeq}`;
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -108,25 +193,25 @@ export function renderTree(
   const positioned = layout(diagram.nodes, diagram.edges);
   const byId = new Map(positioned.map((p) => [p.node.id, p]));
 
+  // No role="application": nodes are plain buttons; the container only
+  // labels and describes the diagram.
   const svg = el("svg", {
     width: "100%",
     height: "100%",
-    role: "application",
     "aria-label": "Family tree diagram",
-    tabindex: "0",
   });
   svg.style.display = "block";
   svg.style.cursor = "grab";
   const viewport = el("g", {});
   svg.append(viewport);
 
-  const instructionsId = "tree-keyboard-instructions";
+  const instructionsId = nextInstructionsId();
   const instructions = document.createElement("div");
   instructions.id = instructionsId;
   instructions.textContent =
-    "Family tree diagram. Use Tab to move between people and Enter or " +
-    "Space to select one. Arrow keys pan the view. Plus and minus zoom, " +
-    "zero fits the view.";
+    "Family tree diagram. Press Tab to move into the tree, then arrow keys " +
+    "to move focus between people. Enter or Space selects a person. " +
+    "Plus and minus zoom, zero fits the view.";
   Object.assign(instructions.style, {
     position: "absolute",
     width: "1px",
@@ -188,15 +273,44 @@ export function renderTree(
 
   // Id of the node that currently has keyboard focus, for Enter/Space select.
   let focusedId: string | null = null;
+  // Id of the single node in the tab order (roving tabindex).
+  let rovingId: string | null = positioned[0]?.node.id ?? null;
+  const rovingNodes = positioned.map((p) => ({
+    id: p.node.id,
+    generation: p.node.generation,
+    x: p.x,
+    y: p.y,
+  }));
+  const nodeEls = new Map<string, SVGElement>();
+
+  function setRoving(id: string | null): void {
+    rovingId = id;
+    for (const [nodeId, nodeEl] of nodeEls) {
+      nodeEl.setAttribute("tabindex", nodeId === id ? "0" : "-1");
+    }
+  }
+
+  // Id of the selected node; aria-pressed reflects it on the node itself.
+  function select(id: string): void {
+    for (const [nodeId, nodeEl] of nodeEls) {
+      nodeEl.setAttribute("aria-pressed", String(nodeId === id));
+    }
+    onSelect(id);
+  }
 
   svg.addEventListener("keydown", (e) => {
-    const action = treeKeyAction(e.key, { shift: e.shiftKey });
+    const action = treeKeyAction(e.key);
     if (!action) return;
     e.preventDefault();
     switch (action.type) {
-      case "pan":
-        transform = panBy(transform, action.dx, action.dy);
+      case "roving": {
+        if (focusedId === null) return;
+        const target = rovingTarget(rovingNodes, focusedId, action.direction);
+        // No node in that direction: do nothing.
+        if (target === null) return;
+        nodeEls.get(target)?.focus();
         break;
+      }
       case "zoom-in":
       case "zoom-out": {
         const factor = action.type === "zoom-in" ? 1.1 : 1 / 1.1;
@@ -209,7 +323,7 @@ export function renderTree(
         transform = fitTransform(positioned, svg);
         break;
       case "select":
-        if (focusedId !== null) onSelect(focusedId);
+        if (focusedId !== null) select(focusedId);
         break;
     }
     applyTransform();
@@ -277,8 +391,9 @@ export function renderTree(
     const g = el("g", {
       transform: `translate(${p.x} ${p.y})`,
       cursor: "pointer",
-      tabindex: "0",
+      tabindex: "-1",
       role: "button",
+      "aria-pressed": "false",
     });
     const years = yearsLine(p.node.person.birthDate, p.node.person.deathDate);
     g.setAttribute(
@@ -298,10 +413,20 @@ export function renderTree(
     g.append(rect);
     // High-contrast focus ring via SVG stroke (CSS outline is unreliable on
     // SVG elements across browsers).
+    nodeEls.set(p.node.id, g);
     g.addEventListener("focus", () => {
       focusedId = p.node.id;
       rect.setAttribute("stroke", "#155ee0");
       rect.setAttribute("stroke-width", "3");
+      setRoving(p.node.id);
+      // Pan-to-focus: keep the focused node fully visible.
+      transform = panToFitRect(
+        transform,
+        { x: p.x, y: p.y, width: NODE_W, height: NODE_H },
+        svg.clientWidth || 800,
+        svg.clientHeight || 600,
+      );
+      applyTransform();
     });
     g.addEventListener("blur", () => {
       if (focusedId === p.node.id) focusedId = null;
@@ -335,7 +460,7 @@ export function renderTree(
     }
     g.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (!dragged) onSelect(p.node.id);
+      if (!dragged) select(p.node.id);
     });
     g.addEventListener("dblclick", (e) => {
       e.stopPropagation();
@@ -343,6 +468,8 @@ export function renderTree(
     });
     viewport.append(g);
   }
+  // Exactly one node starts in the tab order.
+  setRoving(rovingId);
 }
 
 /** Center the diagram in the container at a scale that fits (max 1). */
