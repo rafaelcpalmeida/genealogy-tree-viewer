@@ -1,4 +1,5 @@
 import "leaflet/dist/leaflet.css";
+import { demoGed } from "./demo";
 import { decodeGedcom } from "./gedcom/decode";
 import { parseGedcom, type GedcomData } from "./gedcom";
 import { geocodePlace } from "./map/geocode";
@@ -25,15 +26,18 @@ const searchInput = document.querySelector<HTMLInputElement>("#person-search")!;
 const searchResults = document.querySelector<HTMLElement>("#search-results")!;
 const treeEl = document.querySelector<HTMLElement>("#tree-container")!;
 const personPanel = document.querySelector<HTMLElement>("#person-panel")!;
+const demoNotice = document.querySelector<HTMLElement>("#demo-notice")!;
 
 let gedcom: GedcomData | null = null;
 let currentPlaces: MapPlace[] = [];
+// Counts loadGedcom calls so a stale load (e.g. the startup demo still
+// geocoding) cannot redraw over a file the user loaded afterwards.
+let loadCount = 0;
 
-fileInput.addEventListener("change", async () => {
-  const file = fileInput.files?.[0];
-  if (!file) return;
+async function loadGedcom(text: string): Promise<void> {
+  const load = ++loadCount;
 
-  gedcom = parseGedcom(decodeGedcom(await file.arrayBuffer()));
+  gedcom = parseGedcom(text);
   // Clear stale diagrams from a previously loaded file.
   treeEl.textContent = "";
   personPanel.textContent = "";
@@ -59,8 +63,20 @@ fileInput.addEventListener("change", async () => {
     });
   }
 
+  if (load !== loadCount) return; // A newer load took over; drop stale results.
   redraw(places, true);
+}
+
+fileInput.addEventListener("change", async () => {
+  const file = fileInput.files?.[0];
+  if (!file) return;
+
+  demoNotice.hidden = true;
+  await loadGedcom(decodeGedcom(await file.arrayBuffer()));
 });
+
+// Built-in demo tree: show a visualization before the user picks a file.
+void loadGedcom(demoGed);
 
 // Tabs
 tabMapBtn.addEventListener("click", () => showTab("map"));

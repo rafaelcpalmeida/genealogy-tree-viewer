@@ -5,6 +5,7 @@ import {
   markerCount,
   test,
   uploadGedcom,
+  waitUntilGeocoded,
   type NominatimLog,
 } from "./support";
 
@@ -22,6 +23,8 @@ test("a manual fix persists across reload and skips Nominatim", async ({
   nominatim: NominatimLog;
 }) => {
   await uploadGedcom(page, FIXTURE);
+  // The startup demo may still be geocoding; wait for the fixture's pass.
+  await waitUntilGeocoded(page);
   await expect(markerCount(page)).toHaveCount(2);
 
   const unknown = page.locator('#places-list li[data-status="warn"]');
@@ -47,8 +50,16 @@ test("a manual fix persists across reload and skips Nominatim", async ({
 
   // Reload: the fix is reapplied from localStorage without a new request.
   await page.reload();
+  // Let the startup demo finish geocoding first: wait for its "Geocoding…"
+  // row (added synchronously at load) to clear, so its queries land in the
+  // baseline instead of mixing into the fixture's.
+  await expect(
+    page.locator("#places-list li", { hasText: "Geocoding" }),
+  ).toBeVisible();
+  await waitUntilGeocoded(page);
   const queriesBeforeReload = nominatim.queries.length;
   await uploadGedcom(page, FIXTURE);
+  await waitUntilGeocoded(page);
   await expect(markerCount(page)).toHaveCount(3);
 
   await expect(
@@ -56,8 +67,9 @@ test("a manual fix persists across reload and skips Nominatim", async ({
       .locator('#places-list li[data-status="ok"]')
       .filter({ hasText: "Xyzoth-9" }),
   ).toContainText("manual");
-  // Xyzoth-9 was geocoded once (before the fix); after the reload only
-  // Berlin and Paris are requested again.
+  // Xyzoth-9 was geocoded once (before the fix). After the reload the demo
+  // has already cached Berlin and Paris and Xyzoth-9 carries the manual
+  // fix, so the fixture upload triggers no new requests at all.
   expect(nominatim.countFor("Xyzoth-9")).toBe(1);
-  expect(nominatim.queries.length).toBe(queriesBeforeReload + 2);
+  expect(nominatim.queries.length).toBe(queriesBeforeReload);
 });
