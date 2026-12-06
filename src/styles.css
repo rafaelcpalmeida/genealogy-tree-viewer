@@ -1,0 +1,459 @@
+/* Single stylesheet: warm archival palette, system fonts, 4/8/16/24 scale. */
+
+:root {
+  --paper: #faf7f0;
+  --surface: #ffffff;
+  --surface-2: #f3efe6;
+  --ink: #2b2723;
+  --ink-soft: #5d564d;
+  --ink-faint: #7a7266;
+  --primary: #3d6b4f;
+  --primary-strong: #2f543e;
+  --primary-tint: #e4ede4;
+  --focus: #155ee0;
+  --line: #e2dccf;
+  --danger: #a33a2a;
+  --radius: 10px;
+  --radius-sm: 6px;
+  --shadow:
+    0 1px 3px rgb(43 39 35 / 0.08), 0 4px 12px rgb(43 39 35 / 0.06);
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 16px;
+  --space-4: 24px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: var(--space-4);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+/* Typography hierarchy */
+h1 {
+  margin: 0;
+  font-size: 1.75rem;
+  line-height: 1.2;
+  color: var(--primary-strong);
+}
+
+h2 {
+  margin: 0 0 var(--space-2);
+  font-size: 1.125rem;
+  color: var(--ink);
+}
+
+h3 {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: 0.875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-soft);
+}
+
+.subtitle {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-soft);
+}
+
+/* Focus visibility everywhere; never removed. */
+button:focus-visible,
+input:focus-visible,
+a:focus-visible,
+.file-button:focus-within {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Buttons */
+button {
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--surface-2);
+}
+
+button:active {
+  transform: translateY(1px);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Header */
+.page-header {
+  margin-bottom: var(--space-3);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+/* File input as a button-like label; the real input stays accessible. */
+.file-button {
+  display: inline-block;
+  position: relative;
+  background: var(--primary);
+  color: #fff;
+  font-weight: 600;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.file-button:hover {
+  background: var(--primary-strong);
+}
+
+.file-button:active {
+  transform: translateY(1px);
+}
+
+.file-button input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  margin: 0;
+}
+
+/* Callout (info tone) */
+.callout {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--primary-tint);
+  border-left: 4px solid var(--primary);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+}
+
+.callout[hidden] {
+  display: none;
+}
+
+/* Tabs: segmented control */
+.tabs {
+  display: inline-flex;
+  margin-top: var(--space-3);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: var(--space-1);
+  gap: var(--space-1);
+}
+
+.tabs button {
+  border: none;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-3);
+  color: var(--ink-soft);
+}
+
+.tabs button:hover:not(:disabled) {
+  background: var(--surface);
+}
+
+.tabs button.active {
+  background: var(--primary);
+  color: #fff;
+  font-weight: 600;
+}
+
+.tabs button.active:hover {
+  background: var(--primary-strong);
+}
+
+/* Panels: map / tree with side panel */
+#map-panel,
+#tree-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 20rem;
+  gap: var(--space-3);
+  align-items: start;
+}
+
+/* display:grid above would override the hidden attribute. */
+#tree-panel[hidden] {
+  display: none;
+}
+
+#map {
+  height: 70vh;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: var(--space-3);
+}
+
+#map-panel aside {
+  max-height: 70vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Places list: rows with status badges, scrollable */
+#places-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+#places-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+}
+
+#places-list li:hover {
+  background: var(--surface-2);
+  border-color: var(--line);
+}
+
+.row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.row-meta {
+  color: var(--ink-faint);
+  font-size: 0.8125rem;
+}
+
+.badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+li[data-status="ok"] .badge {
+  color: #245c2c;
+  background: #dcefdc;
+}
+
+li[data-kind="manual"] .badge {
+  color: #1d5fbf;
+  background: #e3edfa;
+}
+
+li[data-status="warn"] .badge {
+  color: #8f4700;
+  background: #f7e8d2;
+}
+
+/* Coordinate fix form on unresolved rows */
+.fix-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+/* display:flex above would override the hidden attribute. */
+.fix-form[hidden] {
+  display: none;
+}
+
+#places-list input[type="number"] {
+  font: inherit;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  width: 7rem;
+}
+
+.fix-form > span {
+  color: var(--danger);
+  font-size: 0.8125rem;
+}
+
+/* Person panel */
+#person-panel dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+
+#person-panel dt {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-faint);
+  align-self: baseline;
+}
+
+#person-panel dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+#person-panel ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  color: var(--ink-soft);
+}
+
+#person-panel > button {
+  margin-top: var(--space-3);
+  width: 100%;
+  background: var(--primary);
+  border-color: var(--primary-strong);
+  color: #fff;
+  font-weight: 600;
+}
+
+#person-panel > button:hover {
+  background: var(--primary-strong);
+}
+
+/* Tree panel: search, results, diagram */
+.tree-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+#person-search {
+  font: inherit;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+#search-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 10rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+#search-results button {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+}
+
+#search-results button:hover {
+  background: var(--surface-2);
+  border-color: var(--line);
+}
+
+#tree-container {
+  flex: 1;
+  height: 70vh;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+/* Tree node cards: subtle shadow (focus ring stays the SVG stroke). */
+#tree-container g[role="button"] rect {
+  filter: drop-shadow(0 1px 2px rgb(43 39 35 / 0.18));
+}
+
+/* Leaflet popups: padded card look */
+.leaflet-popup-content-wrapper {
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.leaflet-popup-content {
+  margin: 12px 14px;
+  font-family: var(--font);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.leaflet-popup-content ul {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.leaflet-popup-content li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-1);
+}
+
+.leaflet-popup-content button {
+  font-size: 0.75rem;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--primary-tint);
+  border-color: var(--primary);
+  color: var(--primary-strong);
+  white-space: nowrap;
+}
+
+.leaflet-popup-content button:hover {
+  background: var(--primary);
+  color: #fff;
+}

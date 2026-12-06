@@ -1,4 +1,4 @@
-import type { KinshipDiagram } from "./kinship";
+import type { KinshipDiagram, KinshipRole } from "./kinship";
 import { GAP_X, NODE_H, NODE_W, layout, type PositionedNode } from "./layout";
 
 export interface Transform {
@@ -158,6 +158,15 @@ export function nextInstructionsId(): string {
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+// Node card fills/strokes per role. Light tints keep the dark text at WCAG AA.
+const ROLE_STYLE: Record<KinshipRole, { fill: string; stroke: string }> = {
+  root: { fill: "#dcebdd", stroke: "#4a7c59" },
+  ancestor: { fill: "#f3efe5", stroke: "#c4bcab" },
+  sibling: { fill: "#f3efe5", stroke: "#c4bcab" },
+  spouse: { fill: "#f2e7ef", stroke: "#c9a2bd" },
+  descendant: { fill: "#eceeea", stroke: "#b9bdb4" },
+};
+
 function el<K extends keyof SVGElementTagNameMap>(
   tag: K,
   attrs: Record<string, string>,
@@ -239,13 +248,16 @@ export function renderTree(
     const parent = byId.get(edge.to);
     const child = byId.get(edge.from);
     if (!parent || !child) continue;
+    const px = parent.x + NODE_W / 2;
+    const py = parent.y + NODE_H;
+    const cx = child.x + NODE_W / 2;
+    const midY = (py + child.y) / 2;
     viewport.append(
-      el("line", {
-        x1: String(parent.x + NODE_W / 2),
-        y1: String(parent.y + NODE_H),
-        x2: String(child.x + NODE_W / 2),
-        y2: String(child.y),
-        stroke: "#888",
+      el("path", {
+        // Cubic curve from parent bottom-center to child top-center.
+        d: `M ${px} ${py} C ${px} ${midY} ${cx} ${midY} ${cx} ${child.y}`,
+        fill: "none",
+        stroke: "#c8bfae",
         "stroke-width": "1.5",
       }),
     );
@@ -264,7 +276,7 @@ export function renderTree(
         y1: String(left.y + NODE_H / 2),
         x2: String(right.x),
         y2: String(right.y + NODE_H / 2),
-        stroke: "#c2559d",
+        stroke: "#d4a9c6",
         "stroke-width": "2",
         "stroke-dasharray": "6 4",
       }),
@@ -387,7 +399,8 @@ export function renderTree(
 
   // Layout order (input order within rows) gives the deterministic tab order.
   for (const p of positioned) {
-    const baseStroke = p.node.role === "root" ? "#d99a2b" : "#999";
+    const roleStyle = ROLE_STYLE[p.node.role];
+    const baseStroke = roleStyle.stroke;
     const g = el("g", {
       transform: `translate(${p.x} ${p.y})`,
       cursor: "pointer",
@@ -405,8 +418,8 @@ export function renderTree(
     const rect = el("rect", {
       width: String(NODE_W),
       height: String(NODE_H),
-      rx: "10",
-      fill: p.node.role === "root" ? "#fff3d6" : "#ffffff",
+      rx: "12",
+      fill: roleStyle.fill,
       stroke: baseStroke,
       "stroke-width": "1.5",
     });
@@ -452,7 +465,7 @@ export function renderTree(
           y: "44",
           "text-anchor": "middle",
           "font-size": "11",
-          fill: "#666",
+          fill: "#5d564d",
         },
       );
       yearsEl.textContent = years;

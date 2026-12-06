@@ -1,4 +1,5 @@
 import "leaflet/dist/leaflet.css";
+import "./styles.css";
 import { demoGed } from "./demo";
 import { decodeGedcom } from "./gedcom/decode";
 import { parseGedcom, type GedcomData } from "./gedcom";
@@ -248,14 +249,31 @@ function renderList(
 
 function placeRow(place: MapPlace): HTMLElement {
   const count = place.occurrences.length;
-  const status = place.manual
-    ? `manual (${place.latLon!.lat.toFixed(4)}, ${place.latLon!.lon.toFixed(4)})`
-    : `resolved (${place.latLon!.lat.toFixed(4)}, ${place.latLon!.lon.toFixed(4)})`;
-  return statusLine(
+  const status = place.manual ? "manual" : "resolved";
+  const li = statusLine(
     `${place.place} — ${count} ${count === 1 ? "occurrence" : "occurrences"}`,
     "ok",
-    status,
   );
+  li.dataset.kind = status;
+  li.append(
+    badge(status),
+    metaText(`${place.latLon!.lat.toFixed(4)}, ${place.latLon!.lon.toFixed(4)}`),
+  );
+  return li;
+}
+
+function badge(text: string): HTMLElement {
+  const span = document.createElement("span");
+  span.className = "badge";
+  span.textContent = text;
+  return span;
+}
+
+function metaText(text: string): HTMLElement {
+  const span = document.createElement("span");
+  span.className = "row-meta";
+  span.textContent = text;
+  return span;
 }
 
 function unresolvedRow(place: MapPlace): HTMLElement {
@@ -264,11 +282,13 @@ function unresolvedRow(place: MapPlace): HTMLElement {
   li.dataset.status = "warn";
   li.append(
     statusText(
-      `${place.place} — ${count} ${count === 1 ? "occurrence" : "occurrences"} — unresolved`,
+      `${place.place} — ${count} ${count === 1 ? "occurrence" : "occurrences"}`,
     ),
+    badge("unresolved"),
   );
 
   const form = document.createElement("span");
+  form.className = "fix-form";
   form.hidden = true;
   const latInput = document.createElement("input");
   latInput.type = "number";
@@ -318,10 +338,12 @@ function statusText(text: string): HTMLElement {
 function statusLine(
   text: string,
   kind: "ok" | "warn" | undefined,
-  detail?: string,
 ): HTMLElement {
   const li = document.createElement("li");
-  li.textContent = detail ? `${text} — ${detail}` : text;
+  const main = document.createElement("span");
+  main.className = "row-main";
+  main.textContent = text;
+  li.append(main);
   if (kind) li.dataset.status = kind;
   return li;
 }
