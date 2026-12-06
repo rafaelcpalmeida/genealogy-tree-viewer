@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_SCALE,
+  fitTransform,
   nextInstructionsId,
   panBy,
   panToFitRect,
@@ -156,6 +157,36 @@ describe("panToFitRect", () => {
     const t = { x: 0, y: -70, scale: 1 };
     const rect = { x: 0, y: 0, width: 20, height: 20 };
     expect(panToFitRect(t, rect, 800, 600).y).toBe(0);
+  });
+});
+
+describe("fitTransform", () => {
+  // Two side-by-side node rects spanning 424x76.
+  const nodes = [
+    { x: 0, y: 0, width: 200, height: 76 },
+    { x: 224, y: 0, width: 200, height: 76 },
+  ];
+
+  it("centers the given rects at a scale that fits (max 1)", () => {
+    const t = fitTransform(nodes, 800, 600);
+    expect(t.scale).toBe(1);
+    expect(t.x).toBe((800 - 424) / 2);
+    expect(t.y).toBe((600 - 76) / 2);
+  });
+
+  it("fits the hull rects when they extend beyond the nodes", () => {
+    // A hull wider than the node rects forces a smaller fit scale, and the
+    // hull (padding included) ends up centered in the viewport.
+    const hull = { x: -16, y: -16, width: 800, height: 108 };
+    const t = fitTransform([hull], 800, 600);
+    // (800 - 2 * GAP_X) / 800 with GAP_X = 24.
+    expect(t.scale).toBe(752 / 800);
+    expect(t.x + (hull.x + hull.width / 2) * t.scale).toBeCloseTo(400, 9);
+    expect(t.y + (hull.y + hull.height / 2) * t.scale).toBeCloseTo(300, 9);
+  });
+
+  it("returns the identity transform for no rects", () => {
+    expect(fitTransform([], 800, 600)).toEqual({ x: 0, y: 0, scale: 1 });
   });
 });
 

@@ -1,7 +1,7 @@
 import type { KinshipEdge, KinshipNode } from "./kinship";
 
-export const NODE_W = 160;
-export const NODE_H = 60;
+export const NODE_W = 200;
+export const NODE_H = 76;
 export const GAP_X = 24;
 export const GAP_Y = 80;
 export const COL_W = NODE_W + GAP_X;
@@ -15,18 +15,22 @@ export interface PositionedNode {
   y: number;
 }
 
-/**
- * One row per generation, no overlaps, every partner of a person placed
- * adjacent to them (hub in the middle, partners either side in spouse-edge
- * order). Each unit is centered over the midpoints of the couples and single
- * parents its children belong to, so children sit under the right parent or
- * couple. Deepest generation first, input order within a row: deterministic
- * for the same input.
- */
-export function layout(
-  nodes: KinshipNode[],
-  edges: KinshipEdge[],
-): PositionedNode[] {
+/** A placed family group: its spouse unit plus the children placed under it. */
+export interface FamilyGroup {
+  ids: string[];
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface Kinship {
+  byId: Map<string, KinshipNode>;
+  parentsOf: Map<string, string[]>;
+  partnersOf: Map<string, string[]>;
+}
+
+function buildKinshipMaps(nodes: KinshipNode[], edges: KinshipEdge[]): Kinship {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const parentsOf = new Map<string, string[]>();
   const partnersOf = new Map<string, string[]>();
@@ -46,6 +50,103 @@ export function layout(
       partnersOf.set(e.to, b);
     }
   }
+  return { byId, parentsOf, partnersOf };
+}
+
+/**
+ * Same-generation spouse components in row order: a hub (most partners,
+ * row-order tiebreak) sits in the middle with its partners either side in
+ * spouse-edge order; other members chain outward in component order.
+ */
+function buildUnits(
+  row: KinshipNode[],
+  kin: Kinship,
+): KinshipNode[][] {
+  const { byId, partnersOf } = kin;
+  const used = new Set<string>();
+  const units: KinshipNode[][] = [];
+  for (const n of row) {
+    if (used.has(n.id)) continue;
+    const partners = (partnersOf.get(n.id) ?? []).filter(
+      (id) => byId.get(id)?.generation === n.generation && !used.has(id),
+    );
+    let bestId = n.id;
+    for (const id of partners) {
+      if ((partnersOf.get(id) ?? []).length > (partnersOf.get(bestId) ?? []).length) {
+        bestId = id;
+      }
+    }
+    const hub = byId.get(bestId)!;
+    const hubPartners = (partnersOf.get(hub.id) ?? []).filter(
+      (id) =>
+        id !== hub.id &&
+        byId.get(id)?.generation === hub.generation &&
+        !used.has(id),
+    );
+    const unit: KinshipNode[] = [];
+    const mid = Math.floor(hubPartners.length / 2);
+    unit.push(...hubPartners.slice(0, mid).map((id) => byId.get(id)!));
+    unit.push(hub);
+    unit.push(...hubPartners.slice(mid).map((id) => byId.get(id)!));
+    for (const member of unit) used.add(member.id);
+    units.push(unit);
+  }
+  return units;
+}
+
+/**
+ * Children assigned to each unit: a child joins the unit containing the most
+ * of its parents (ties go to the earlier unit), so every child shows up in
+ * exactly one family group. Units without children stay childless.
+ */
+function assignChildren(
+  units: KinshipNode[][],
+  parentsOf: Map<string, string[]>,
+  byId: Map<string, KinshipNode>,
+): KinshipNode[][] {
+  const result = units.map(() => [] as KinshipNode[]);
+  const unitOf = new Map<string, number>();
+  units.forEach((unit, i) => {
+    for (const member of unit) unitOf.set(member.id, i);
+  });
+  for (const [childId, parentIds] of parentsOf) {
+    const tally = new Map<number, number>();
+    for (const pid of parentIds) {
+      const i = unitOf.get(pid);
+      if (i === undefined) continue;
+      tally.set(i, (tally.get(i) ?? 0) + 1);
+    }
+    let best = -1;
+    let bestCount = 0;
+    // Tally insertion follows parent-edge order; strict > keeps the earlier
+    // unit on ties.
+    for (const [i, count] of tally) {
+      if (count > bestCount) {
+        bestCount = count;
+        best = i;
+      }
+    }
+    const child = byId.get(childId);
+    if (child && best >= 0) result[best].push(child);
+  }
+  return result;
+}
+
+/**
+ * One row per generation, no overlaps, every partner of a person placed
+ * adjacent to them (hub in the middle, partners either side in spouse-edge
+ * order). Two-pass placement per generation: pass 1 puts each unit under the
+ * midpoint of its hub's placed parents (else packs left-to-right), pass 2
+ * resolves same-row overlaps; finally, spouse couples re-center over the
+ * average of their children's positions and overlaps resolve once more.
+ * Deterministic for the same input.
+ */
+export function layout(
+  nodes: KinshipNode[],
+  edges: KinshipEdge[],
+): PositionedNode[] {
+  const kin = buildKinshipMaps(nodes, edges);
+  const { byId, parentsOf } = kin;
 
   const rows = new Map<number, KinshipNode[]>();
   for (const n of nodes) {
@@ -55,87 +156,77 @@ export function layout(
   }
 
   const xs = new Map<string, number>();
-  // Deepest descendants first so every unit can center over placed children.
-  const generations = [...rows.keys()].sort((a, b) => b - a);
+  const unitsByGen = new Map<number, KinshipNode[][]>();
+  // Ancestors first so pass 1 can place children under placed parents.
+  const generations = [...rows.keys()].sort((a, b) => a - b);
   for (const gen of generations) {
-    // Group same-generation spouse edges into units: a hub (most partners,
-    // row-order tiebreak) sits in the middle with its partners either side
-    // in spouse-edge order; other members chain outward in component order.
-    const used = new Set<string>();
-    const units: KinshipNode[][] = [];
-    const row = rows.get(gen)!;
-    for (const n of row) {
-      if (used.has(n.id)) continue;
-      const partners = (partnersOf.get(n.id) ?? []).filter(
-        (id) => byId.get(id)?.generation === gen && !used.has(id),
-      );
-      let bestId = n.id;
-      for (const id of partners) {
-        if ((partnersOf.get(id) ?? []).length > (partnersOf.get(bestId) ?? []).length) {
-          bestId = id;
-        }
-      }
-      const hub = byId.get(bestId)!;
-      const hubPartners = (partnersOf.get(hub.id) ?? []).filter(
-        (id) =>
-          id !== hub.id &&
-          byId.get(id)?.generation === gen &&
-          !used.has(id),
-      );
-      const unit: KinshipNode[] = [];
-      const mid = Math.floor(hubPartners.length / 2);
-      const left = hubPartners.slice(0, mid);
-      const right = hubPartners.slice(mid);
-      unit.push(...left.map((id) => byId.get(id)!), hub);
-      unit.push(...right.map((id) => byId.get(id)!));
-      for (const member of unit) used.add(member.id);
-      units.push(unit);
-    }
-
-    // The first unit has no left bound (it may sit at negative x when
-    // centered over its children); later units are clamped so they never
-    // overlap the previous one.
-    let cursor: number | null = null;
+    const units = buildUnits(rows.get(gen)!, kin);
+    unitsByGen.set(gen, units);
+    // Pass 1: place each unit, anchored member under its placed parents'
+    // midpoint (both parents → midpoint, one → under that parent); units
+    // with no placed parents pack left-to-right at the cursor.
+    let cursor = 0;
     for (const unit of units) {
       const width = unit.length * NODE_W + (unit.length - 1) * GAP_X;
-      // Member center offsets within the unit, relative to its left edge
-      // (members are not placed yet when constraints are computed).
-      const unitX = (id: string) =>
-        unit.findIndex((n) => n.id === id) * COL_W + NODE_W / 2;
-      // Each placed child of a unit member pulls the unit toward the
-      // midpoint of its present parents (or straight over a single parent).
-      // shortcut: with ≥3 partners each having children, children sit off
-      // their couple's center by the averaging compromise; upgrade to a
-      // constraint-solver layout if exact child placement is ever required.
-      const centers: number[] = [];
-      for (const member of unit) {
-        for (const [childId, parentIds] of parentsOf) {
-          if (!parentIds.includes(member.id)) continue;
-          const cx = xs.get(childId);
-          if (cx === undefined) continue;
-          const childCenter = cx + NODE_W / 2;
-          const present = parentIds.filter((p) =>
-            unit.some((n) => n.id === p),
-          );
-          const mid =
-            present.length > 0
-              ? present.reduce((a, p) => a + unitX(p), 0) / present.length
-              : childCenter;
-          centers.push(childCenter - mid);
-        }
+      // shortcut: only the first member with placed parents anchors a unit;
+      // upgrade to per-member constraint solving if partners' parents ever
+      // need competing anchors.
+      const anchorIndex = unit.findIndex((n) =>
+        (parentsOf.get(n.id) ?? []).some((p) => xs.has(p)),
+      );
+      let desired: number;
+      if (anchorIndex >= 0) {
+        const centers = (parentsOf.get(unit[anchorIndex].id) ?? [])
+          .map((p) => xs.get(p))
+          .filter((x): x is number => x !== undefined)
+          .map((x) => x + NODE_W / 2);
+        desired =
+          centers.reduce((a, b) => a + b, 0) / centers.length -
+          NODE_W / 2 -
+          anchorIndex * COL_W;
+      } else {
+        desired = cursor;
       }
-      // Constraints are on the unit's left edge; convert to a desired center.
-      const desired =
-        centers.length > 0
-          ? centers.reduce((a, b) => a + b, 0) / centers.length + width / 2
-          : null;
-      const x: number =
-        desired === null
-          ? (cursor ?? 0)
-          : Math.max(desired - width / 2, cursor ?? Number.NEGATIVE_INFINITY);
+      const x = Math.round(desired);
       unit.forEach((n, i) => xs.set(n.id, x + i * COL_W));
       cursor = x + width + GAP_X;
     }
+    // Pass 2: resolve same-row overlaps left-to-right (units shift as rigid
+    // blocks so spouse adjacency survives).
+    resolveOverlaps(units, xs);
+  }
+
+  // Re-center each spouse unit over the average of its children's centers
+  // (a unit's children span its members' sub-couples), then resolve overlaps
+  // once more.
+  const childrenByUnit = new Map<number, KinshipNode[][]>();
+  for (const gen of generations) {
+    childrenByUnit.set(
+      gen,
+      assignChildren(unitsByGen.get(gen)!, parentsOf, byId),
+    );
+  }
+  for (const gen of generations) {
+    const units = unitsByGen.get(gen)!;
+    const children = childrenByUnit.get(gen)!;
+    units.forEach((unit, i) => {
+      const kids = children[i];
+      if (kids.length === 0) return;
+      const avg =
+        kids.reduce((a, k) => a + (xs.get(k.id) ?? 0) + NODE_W / 2, 0) /
+        kids.length;
+      const current =
+        unit.reduce((a, m) => a + (xs.get(m.id) ?? 0) + NODE_W / 2, 0) /
+        unit.length;
+      const delta = Math.round(avg - current);
+      if (delta === 0) return;
+      for (const member of unit) {
+        xs.set(member.id, (xs.get(member.id) ?? 0) + delta);
+      }
+    });
+  }
+  for (const gen of generations) {
+    resolveOverlaps(unitsByGen.get(gen)!, xs);
   }
 
   return nodes.map((n) => ({
@@ -143,4 +234,147 @@ export function layout(
     x: xs.get(n.id) ?? 0,
     y: n.generation * ROW_H,
   }));
+}
+
+/**
+ * Shift units right, in row order, until no two overlap. Units move as rigid
+ * blocks, so spouse adjacency survives. xs must be filled for every member.
+ */
+function resolveOverlaps(
+  units: KinshipNode[][],
+  xs: Map<string, number>,
+): void {
+  const unitWidth = (unit: KinshipNode[]) =>
+    unit.length * NODE_W + (unit.length - 1) * GAP_X;
+  // Left-to-right by current x; ties keep unit order.
+  const order = units
+    .map((unit, index) => ({ unit, index }))
+    .sort(
+      (a, b) =>
+        Math.min(...a.unit.map((n) => xs.get(n.id) ?? 0)) -
+          Math.min(...b.unit.map((n) => xs.get(n.id) ?? 0)) ||
+        a.index - b.index,
+    );
+  let prevRight = -Infinity;
+  for (const { unit } of order) {
+    const left = Math.min(...unit.map((n) => xs.get(n.id) ?? 0));
+    const minLeft =
+      prevRight === -Infinity ? left : Math.max(left, prevRight + GAP_X);
+    if (minLeft !== left) {
+      const delta = minLeft - left;
+      for (const n of unit) xs.set(n.id, (xs.get(n.id) ?? 0) + delta);
+    }
+    prevRight = minLeft + unitWidth(unit);
+  }
+}
+
+/**
+ * Family-group hulls: one soft rectangle per spouse unit together with the
+ * children assigned to it (units without children get a hull around the
+ * couple alone). Pure and deterministic.
+ */
+export function familyGroups(
+  positioned: PositionedNode[],
+  edges: KinshipEdge[],
+): FamilyGroup[] {
+  const nodes = positioned.map((p) => p.node);
+  const kin = buildKinshipMaps(nodes, edges);
+  const posOf = new Map(positioned.map((p) => [p.node.id, p]));
+
+  const rows = new Map<number, KinshipNode[]>();
+  for (const n of nodes) {
+    const list = rows.get(n.generation) ?? [];
+    list.push(n);
+    rows.set(n.generation, list);
+  }
+
+  const PAD = 16;
+  const groups: FamilyGroup[] = [];
+  // Units across generations, in generation then row order.
+  const generations = [...rows.keys()].sort((a, b) => a - b);
+  for (const gen of generations) {
+    const units = buildUnits(rows.get(gen)!, kin);
+    const children = assignChildren(units, kin.parentsOf, kin.byId);
+    units.forEach((unit, i) => {
+      // A lone node with no children is not a family group: it either sits
+      // inside its parents' hull (as a child) or stands alone as a bare node.
+      if (unit.length === 1 && children[i].length === 0) return;
+      const ids = unit.map((n) => n.id);
+      for (const kid of children[i]) ids.push(kid.id);
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const id of ids) {
+        const p = posOf.get(id);
+        if (!p) continue;
+        minX = Math.min(minX, p.x);
+        minY = Math.min(minY, p.y);
+        maxX = Math.max(maxX, p.x + NODE_W);
+        maxY = Math.max(maxY, p.y + NODE_H);
+      }
+      if (minX === Infinity) return;
+      groups.push({
+        ids,
+        x: minX - PAD,
+        y: minY - PAD,
+        width: maxX - minX + 2 * PAD,
+        height: maxY - minY + 2 * PAD,
+      });
+    });
+  }
+  return groups;
+}
+
+interface Pt {
+  x: number;
+  y: number;
+}
+
+function orientation(a: Pt, b: Pt, c: Pt): number {
+  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+/** True when segments cross at a point interior to both (shared endpoints
+ *  and collinear touches do not count as crossings). */
+function segmentsCross(a1: Pt, a2: Pt, b1: Pt, b2: Pt): boolean {
+  const d1 = orientation(b1, b2, a1);
+  const d2 = orientation(b1, b2, a2);
+  const d3 = orientation(a1, a2, b1);
+  const d4 = orientation(a1, a2, b2);
+  return (
+    ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) &&
+    ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
+  );
+}
+
+/**
+ * Number of parent-edge crossings: each parent edge is the segment from the
+ * parent's bottom-center to the child's top-center; count pairs of segments
+ * that cross. Pure, for tests.
+ */
+export function countEdgeCrossings(
+  positions: Map<string, Pt>,
+  edges: KinshipEdge[],
+): number {
+  const segments: [Pt, Pt][] = [];
+  for (const e of edges) {
+    if (e.kind !== "parent") continue;
+    const parent = positions.get(e.to);
+    const child = positions.get(e.from);
+    if (!parent || !child) continue;
+    segments.push([
+      { x: parent.x + NODE_W / 2, y: parent.y + NODE_H },
+      { x: child.x + NODE_W / 2, y: child.y },
+    ]);
+  }
+  let count = 0;
+  for (let i = 0; i < segments.length; i++) {
+    for (let j = i + 1; j < segments.length; j++) {
+      if (segmentsCross(segments[i][0], segments[i][1], segments[j][0], segments[j][1])) {
+        count++;
+      }
+    }
+  }
+  return count;
 }

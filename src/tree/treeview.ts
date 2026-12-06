@@ -1,5 +1,11 @@
 import type { KinshipDiagram, KinshipRole } from "./kinship";
-import { GAP_X, NODE_H, NODE_W, layout, type PositionedNode } from "./layout";
+import {
+  GAP_X,
+  NODE_H,
+  NODE_W,
+  familyGroups,
+  layout,
+} from "./layout";
 
 export interface Transform {
   x: number;
@@ -232,7 +238,23 @@ export function renderTree(
   svg.setAttribute("aria-describedby", instructionsId);
   container.append(instructions, svg);
 
-  let transform: Transform = fitTransform(positioned, svg);
+  // Family-group hulls: computed once, drawn behind the nodes and used for
+  // the fit bounds, so hull padding never clips at the container edges.
+  const hulls = familyGroups(positioned, diagram.edges);
+  const fitRects =
+    hulls.length > 0
+      ? hulls
+      : positioned.map((p) => ({
+          x: p.x,
+          y: p.y,
+          width: NODE_W,
+          height: NODE_H,
+        }));
+  let transform: Transform = fitTransform(
+    fitRects,
+    svg.clientWidth || 800,
+    svg.clientHeight || 600,
+  );
 
   function applyTransform(): void {
     viewport.setAttribute(
@@ -242,7 +264,25 @@ export function renderTree(
   }
   applyTransform();
 
-  // Parent-child lines first, so nodes draw on top.
+  // Family-group hulls first: soft rounded rectangles behind each spouse
+  // unit and its children, tinted apart from the node fills.
+  for (const group of hulls) {
+    viewport.append(
+      el("rect", {
+        x: String(group.x),
+        y: String(group.y),
+        width: String(group.width),
+        height: String(group.height),
+        rx: "18",
+        fill: "#e8f0f7",
+        stroke: "#c3d5e4",
+        "stroke-width": "1",
+        "data-family-hull": "true",
+      }),
+    );
+  }
+
+  // Parent-child lines next, so nodes draw on top.
   for (const edge of diagram.edges) {
     if (edge.kind !== "parent") continue;
     const parent = byId.get(edge.to);
@@ -332,7 +372,11 @@ export function renderTree(
         break;
       }
       case "fit":
-        transform = fitTransform(positioned, svg);
+        transform = fitTransform(
+          fitRects,
+          svg.clientWidth || 800,
+          svg.clientHeight || 600,
+        );
         break;
       case "select":
         if (focusedId !== null) select(focusedId);
@@ -432,10 +476,12 @@ export function renderTree(
       rect.setAttribute("stroke", "#155ee0");
       rect.setAttribute("stroke-width", "3");
       setRoving(p.node.id);
-      // Pan-to-focus: keep the focused node fully visible.
+      // Pan-to-focus: keep the focused node's family hull (or the node
+      // itself when it has no hull) fully visible, hull padding included.
+      const hull = hulls.find((h) => h.ids.includes(p.node.id));
       transform = panToFitRect(
         transform,
-        { x: p.x, y: p.y, width: NODE_W, height: NODE_H },
+        hull ?? { x: p.x, y: p.y, width: NODE_W, height: NODE_H },
         svg.clientWidth || 800,
         svg.clientHeight || 600,
       );
@@ -450,9 +496,10 @@ export function renderTree(
       "text",
       {
         x: String(NODE_W / 2),
-        y: "24",
+        y: "32",
         "text-anchor": "middle",
-        "font-size": "13",
+        "font-size": "14",
+        "font-weight": "600",
       },
     );
     name.textContent = p.node.person.name || p.node.id;
@@ -462,9 +509,9 @@ export function renderTree(
         "text",
         {
           x: String(NODE_W / 2),
-          y: "44",
+          y: "56",
           "text-anchor": "middle",
-          "font-size": "11",
+          "font-size": "13",
           fill: "#5d564d",
         },
       );
@@ -485,19 +532,22 @@ export function renderTree(
   setRoving(rovingId);
 }
 
-/** Center the diagram in the container at a scale that fits (max 1). */
-function fitTransform(
-  positioned: PositionedNode[],
-  svg: SVGElement,
+/**
+ * Center the given world rects in the container at a scale that fits
+ * (max 1). Callers pass the hull rects when hulls exist — their padding
+ * would otherwise clip at the container edges — else the node rects.
+ */
+export function fitTransform(
+  rects: Rect[],
+  width: number,
+  height: number,
 ): Transform {
-  const width = svg.clientWidth || 800;
-  const height = svg.clientHeight || 600;
-  if (positioned.length === 0) return { x: 0, y: 0, scale: 1 };
+  if (rects.length === 0) return { x: 0, y: 0, scale: 1 };
   // reduce, not spread: Math.min(...array) throws RangeError on huge arrays.
-  const minX = positioned.reduce((m, p) => Math.min(m, p.x), Infinity);
-  const maxX = positioned.reduce((m, p) => Math.max(m, p.x + NODE_W), -Infinity);
-  const minY = positioned.reduce((m, p) => Math.min(m, p.y), Infinity);
-  const maxY = positioned.reduce((m, p) => Math.max(m, p.y + NODE_H), -Infinity);
+  const minX = rects.reduce((m, r) => Math.min(m, r.x), Infinity);
+  const maxX = rects.reduce((m, r) => Math.max(m, r.x + r.width), -Infinity);
+  const minY = rects.reduce((m, r) => Math.min(m, r.y), Infinity);
+  const maxY = rects.reduce((m, r) => Math.max(m, r.y + r.height), -Infinity);
   const diagramW = maxX - minX;
   const diagramH = maxY - minY;
   const scale = Math.min(
