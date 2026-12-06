@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { expect, markerCount, test, uploadGedcom } from "./support";
+import { expect, markerCount, test, uploadGedcom, waitUntilGeocoded } from "./support";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/family.ged", import.meta.url));
 
@@ -11,6 +11,8 @@ test("tree keyboard navigation: roving tabindex, focus pan, Enter select", async
   page,
 }) => {
   await uploadGedcom(page, FIXTURE);
+  // The startup demo may still be geocoding; wait for the fixture's pass.
+  await waitUntilGeocoded(page);
   await expect(markerCount(page)).toHaveCount(2);
 
   await page.locator("#tab-tree").click();
