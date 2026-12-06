@@ -197,6 +197,7 @@ button:disabled {
 }
 
 /* display:grid above would override the hidden attribute. */
+#map-panel[hidden],
 #tree-panel[hidden] {
   display: none;
 }
@@ -355,7 +356,7 @@ li[data-status="warn"] .badge {
   background: var(--primary-strong);
 }
 
-/* Tree panel: search, results, diagram */
+/* Tree panel: diagram */
 .tree-main {
   display: flex;
   flex-direction: column;
@@ -363,8 +364,15 @@ li[data-status="warn"] .badge {
   min-width: 0;
 }
 
+/* Person search lives in the toolbar; results drop down under the input. */
+.person-search {
+  position: relative;
+}
+
 #person-search {
   font: inherit;
+  width: 16rem;
+  max-width: 100%;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
@@ -375,12 +383,25 @@ li[data-status="warn"] .badge {
 #search-results {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: var(--space-1);
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  left: 0;
+  right: 0;
+  z-index: 1000; /* above the Leaflet panes when the dropdown overlaps */
   max-height: 10rem;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+}
+
+#search-results:empty {
+  display: none;
 }
 
 #search-results button {

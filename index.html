@@ -19,6 +19,15 @@
         <p id="demo-notice" class="callout">
           Demo data. Load your own GEDCOM file to replace it.
         </p>
+        <div class="person-search">
+          <input
+            id="person-search"
+            type="search"
+            placeholder="Search people by name…"
+            aria-label="Search people by name"
+          />
+          <ul id="search-results"></ul>
+        </div>
       </div>
       <nav class="tabs">
         <button id="tab-map" type="button" class="active">Map</button>
@@ -35,12 +44,6 @@
       </section>
       <section id="tree-panel" hidden>
         <div class="tree-main">
-          <input
-            id="person-search"
-            type="search"
-            placeholder="Search people by name…"
-          />
-          <ul id="search-results"></ul>
           <div id="tree-container"></div>
         </div>
         <aside id="person-panel" class="card"></aside>
