@@ -1,5 +1,72 @@
 import { describe, expect, it } from "vitest";
-import { MAX_SCALE, panBy, yearsLine, zoomAtPoint } from "./treeview";
+import { NODE_W } from "./layout";
+import {
+  MAX_SCALE,
+  panBy,
+  treeKeyAction,
+  yearsLine,
+  zoomAtPoint,
+} from "./treeview";
+
+describe("treeKeyAction", () => {
+  it("maps arrow keys to one-node-width pans", () => {
+    expect(treeKeyAction("ArrowLeft", {})).toEqual({
+      type: "pan",
+      dx: NODE_W,
+      dy: 0,
+    });
+    expect(treeKeyAction("ArrowRight", {})).toEqual({
+      type: "pan",
+      dx: -NODE_W,
+      dy: 0,
+    });
+    expect(treeKeyAction("ArrowUp", {})).toEqual({
+      type: "pan",
+      dx: 0,
+      dy: NODE_W,
+    });
+    expect(treeKeyAction("ArrowDown", {})).toEqual({
+      type: "pan",
+      dx: 0,
+      dy: -NODE_W,
+    });
+  });
+
+  it("uses a larger step with shift", () => {
+    expect(treeKeyAction("ArrowLeft", { shift: true })).toEqual({
+      type: "pan",
+      dx: NODE_W * 4,
+      dy: 0,
+    });
+    expect(treeKeyAction("ArrowDown", { shift: true })).toEqual({
+      type: "pan",
+      dx: 0,
+      dy: -NODE_W * 4,
+    });
+  });
+
+  it("maps + and = to zoom in, - and _ to zoom out", () => {
+    expect(treeKeyAction("+", {})).toEqual({ type: "zoom-in" });
+    expect(treeKeyAction("=", {})).toEqual({ type: "zoom-in" });
+    expect(treeKeyAction("-", {})).toEqual({ type: "zoom-out" });
+    expect(treeKeyAction("_", {})).toEqual({ type: "zoom-out" });
+  });
+
+  it("maps 0 to fit", () => {
+    expect(treeKeyAction("0", {})).toEqual({ type: "fit" });
+  });
+
+  it("maps Enter and Space to select", () => {
+    expect(treeKeyAction("Enter", {})).toEqual({ type: "select" });
+    expect(treeKeyAction(" ", {})).toEqual({ type: "select" });
+  });
+
+  it("ignores unknown keys", () => {
+    for (const key of ["a", "Tab", "Escape", "", "F1"]) {
+      expect(treeKeyAction(key, {})).toBeNull();
+    }
+  });
+});
 
 describe("zoomAtPoint", () => {
   it("keeps the world point under the cursor fixed", () => {
