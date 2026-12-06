@@ -31,3 +31,12 @@ npm run dev
 npm test
 npm run build
 ```
+
+## Deploy
+
+The app is a static Vite build. Every push to `master` runs the
+`.github/workflows/deploy.yml` workflow, which builds `dist/` and deploys
+it to GitHub Pages.
+
+One-time setup by the repo owner: **Settings → Pages → Source: GitHub
+Actions**. Without this, the first deploy fails.
