@@ -5,6 +5,7 @@ export interface MapPlace {
   place: string;
   latLon: { lat: number; lon: number } | null;
   occurrences: PlaceOccurrence[];
+  manual?: boolean;
 }
 
 export function renderMap(
