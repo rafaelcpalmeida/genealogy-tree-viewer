@@ -595,3 +595,136 @@ describe("familyBusPlan", () => {
     expect(plan.buses).toEqual([]);
   });
 });
+
+// Side families: units with no blood-line member sit outwards, next to the
+// blood-line node (the anchor) they connect to.
+
+// Root R with sibling SB; SB's spouse SP; SP's parents SP1/SP2. The
+// in-law parents are the side unit: no blood-line role, connected to the
+// blood line over SP's spouse edge to SB.
+function sideFamilyData(): GedcomData {
+  return makeData(
+    [
+      person("R", { familyAsChild: "FAM_ROOT", familiesAsSpouse: ["FAM_R"] }),
+      person("S", { familiesAsSpouse: ["FAM_R"] }),
+      person("SB", { familyAsChild: "FAM_ROOT", familiesAsSpouse: ["FAM_SB"] }),
+      person("SP", { familyAsChild: "FAM_SP", familiesAsSpouse: ["FAM_SB"] }),
+      person("SP1", { familiesAsSpouse: ["FAM_SP"] }),
+      person("SP2", { familiesAsSpouse: ["FAM_SP"] }),
+      person("RP1", { familiesAsSpouse: ["FAM_ROOT"] }),
+      person("RP2", { familiesAsSpouse: ["FAM_ROOT"] }),
+    ],
+    [
+      family("FAM_ROOT", {
+        husbandId: "RP1",
+        wifeId: "RP2",
+        childIds: ["R", "SB"],
+      }),
+      family("FAM_R", { husbandId: "R", wifeId: "S" }),
+      family("FAM_SB", { husbandId: "SB", wifeId: "SP" }),
+      family("FAM_SP", { husbandId: "SP1", wifeId: "SP2" }),
+    ],
+  );
+}
+
+describe("side family placement", () => {
+  it("places the in-law parents' unit right of the sibling anchor", () => {
+    const { nodes, edges } = buildKinship(sideFamilyData(), "R");
+    const positioned = layout(nodes, edges);
+    assertNoOverlaps(positioned);
+    // Deterministic for the same input.
+    expect(positioned).toEqual(layout(nodes, edges));
+    const byId = new Map(positioned.map((p) => [p.node.id, p]));
+    const sb = byId.get("SB")!;
+    const root = byId.get("R")!;
+    // The sibling sits right of the root, so its in-law family goes further
+    // right: the side unit starts right of the sibling itself.
+    expect(sb.x).toBeGreaterThan(root.x);
+    expect(byId.get("SP1")!.x).toBeGreaterThan(sb.x);
+    expect(byId.get("SP2")!.x).toBeGreaterThan(sb.x);
+  });
+
+  it("places the side unit left when the anchor is left of the root", () => {
+    // Hand-built: SB's parents BP1/BP2 pack first, so SB (and its spouse SP)
+    // end up left of R; SP's parents F1/F2 are the side unit anchored at SB.
+    const mk = (
+      id: string,
+      generation: number,
+      role: KinshipNode["role"],
+    ): KinshipNode => ({ id, person: person(id), generation, role });
+    const nodes = [
+      mk("SB", 0, "sibling"),
+      mk("SP", 0, "spouse"),
+      mk("R", 0, "root"),
+      mk("BP1", -1, "relative"),
+      mk("BP2", -1, "relative"),
+      mk("AP1", -1, "ancestor"),
+      mk("AP2", -1, "ancestor"),
+      mk("F1", -1, "relative"),
+      mk("F2", -1, "relative"),
+    ];
+    const edges: KinshipEdge[] = [
+      { from: "SB", to: "SP", kind: "spouse" },
+      { from: "SB", to: "BP1", kind: "parent" },
+      { from: "SB", to: "BP2", kind: "parent" },
+      { from: "BP1", to: "BP2", kind: "spouse" },
+      { from: "R", to: "AP1", kind: "parent" },
+      { from: "R", to: "AP2", kind: "parent" },
+      { from: "AP1", to: "AP2", kind: "spouse" },
+      { from: "SP", to: "F1", kind: "parent" },
+      { from: "SP", to: "F2", kind: "parent" },
+      { from: "F1", to: "F2", kind: "spouse" },
+    ];
+    const positioned = layout(nodes, edges);
+    assertNoOverlaps(positioned);
+    expect(positioned).toEqual(layout(nodes, edges));
+    const byId = new Map(positioned.map((p) => [p.node.id, p]));
+    const sb = byId.get("SB")!;
+    const root = byId.get("R")!;
+    // The sibling sits left of the root, so the side unit goes further left.
+    expect(sb.x).toBeLessThan(root.x);
+    expect(byId.get("F1")!.x).toBeLessThan(sb.x);
+    expect(byId.get("F2")!.x).toBeLessThan(sb.x);
+  });
+
+  it("stacks two side units on the same side outwards without overlap", () => {
+    // SB (blood) married twice: SP and SG. Both spouses' parents units are
+    // side units anchored at SB, so they must stack outward, not overlap.
+    const mk = (
+      id: string,
+      generation: number,
+      role: KinshipNode["role"],
+    ): KinshipNode => ({ id, person: person(id), generation, role });
+    const nodes = [
+      mk("R", 0, "root"),
+      mk("SB", 0, "sibling"),
+      mk("SP", 0, "spouse"),
+      mk("SG", 0, "spouse"),
+      mk("F1", -1, "relative"),
+      mk("F2", -1, "relative"),
+      mk("G1", -1, "relative"),
+      mk("G2", -1, "relative"),
+    ];
+    const edges: KinshipEdge[] = [
+      { from: "SB", to: "SP", kind: "spouse" },
+      { from: "SB", to: "SG", kind: "spouse" },
+      { from: "SP", to: "F1", kind: "parent" },
+      { from: "SP", to: "F2", kind: "parent" },
+      { from: "F1", to: "F2", kind: "spouse" },
+      { from: "SG", to: "G1", kind: "parent" },
+      { from: "SG", to: "G2", kind: "parent" },
+      { from: "G1", to: "G2", kind: "spouse" },
+    ];
+    const positioned = layout(nodes, edges);
+    assertNoOverlaps(positioned);
+    expect(positioned).toEqual(layout(nodes, edges));
+    const byId = new Map(positioned.map((p) => [p.node.id, p]));
+    const sb = byId.get("SB")!;
+    const fLeft = Math.min(byId.get("F1")!.x, byId.get("F2")!.x);
+    const gLeft = Math.min(byId.get("G1")!.x, byId.get("G2")!.x);
+    // Both side units sit right of their anchor and clear of each other.
+    expect(fLeft).toBeGreaterThan(sb.x);
+    expect(gLeft).toBeGreaterThan(sb.x);
+    expect(Math.abs(fLeft - gLeft)).toBeGreaterThanOrEqual(NODE_W + GAP_X);
+  });
+});
