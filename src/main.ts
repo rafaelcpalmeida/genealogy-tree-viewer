@@ -26,6 +26,8 @@ const listEl = document.querySelector<HTMLElement>("#places-list")!;
 const searchInput = document.querySelector<HTMLInputElement>("#person-search")!;
 const searchResults = document.querySelector<HTMLElement>("#search-results")!;
 const treeEl = document.querySelector<HTMLElement>("#tree-container")!;
+const zoomInBtn = document.querySelector<HTMLButtonElement>("#zoom-in")!;
+const zoomOutBtn = document.querySelector<HTMLButtonElement>("#zoom-out")!;
 const modeDiagramBtn = document.querySelector<HTMLButtonElement>(
   "#tree-mode-diagram",
 )!;
@@ -101,6 +103,18 @@ void loadGedcom(demoGed);
 // Tabs
 tabMapBtn.addEventListener("click", () => showTab("map"));
 tabTreeBtn.addEventListener("click", () => showTab("tree"));
+
+// Zoom buttons: same transform path as the keyboard zoom, about the
+// viewport centre. renderTree owns the transform, so the buttons dispatch
+// synthetic key events that its keydown handler already processes.
+zoomInBtn.addEventListener("click", () => dispatchTreeZoomKey("+"));
+zoomOutBtn.addEventListener("click", () => dispatchTreeZoomKey("-"));
+
+function dispatchTreeZoomKey(key: string): void {
+  treeEl.querySelector<SVGSVGElement>("svg")?.dispatchEvent(
+    new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+  );
+}
 
 function showTab(tab: "map" | "tree"): void {
   const onMap = tab === "map";
