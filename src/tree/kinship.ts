@@ -37,9 +37,10 @@ export interface KinshipDiagram {
  *
  * Roles keep the blood-line first: "ancestor" and "descendant" are the old
  * FAMC/CHID walks, "sibling" shares at least one parent with the root.
- * Partners with no blood-line role get "spouse"; everyone else (cousins,
- * in-laws, step-children of spouses, ...) is "relative". Partner status is
- * shown by the view, not by the role.
+ * Partners with no blood-line role get "spouse" only when their spouse link
+ * touches a blood-line person; everyone else (cousins, in-laws, step-children
+ * of spouses, ...) is "relative". Partner status is shown by the view, not
+ * by the role.
  *
  * Node order is deterministic: root, ancestors, siblings, descendants, then
  * the rest in component-discovery order.
@@ -190,9 +191,19 @@ export function buildKinship(
     }
   }
 
-  // Spouse-link flag for the role split: partners with no blood-line role
-  // become "spouse", everyone else "relative".
-  const hasSpouseLink = new Set<string>();
+
+
+  // Post-pass, once every blood-line role is final: a partner with no
+  // blood-line role keeps "spouse" only when one of its spouse links touches
+  // a blood-line person. Two in-laws married to each other (neither linked
+  // to the blood line) therefore stay neutral "relative".
+  const BLOOD_LINE = new Set<KinshipRole>([
+    "root",
+    "ancestor",
+    "sibling",
+    "descendant",
+  ]);
+  const spousesOf = new Map<string, string[]>();
   for (const id of component) {
     for (const famId of data.individuals[id].familiesAsSpouse) {
       const fam = data.families[famId];
@@ -202,13 +213,20 @@ export function buildKinship(
       if (!partnerId || partnerId === id || !inComponent.has(partnerId)) {
         continue;
       }
-      hasSpouseLink.add(id);
-      hasSpouseLink.add(partnerId);
+      const partners = spousesOf.get(id);
+      if (partners) {
+        partners.push(partnerId);
+      } else {
+        spousesOf.set(id, [partnerId]);
+      }
     }
   }
   for (const id of component) {
     if (roleOf.has(id)) continue;
-    roleOf.set(id, hasSpouseLink.has(id) ? "spouse" : "relative");
+    const touchesBloodLine = (spousesOf.get(id) ?? []).some((partnerId) =>
+      BLOOD_LINE.has(roleOf.get(partnerId)!),
+    );
+    roleOf.set(id, touchesBloodLine ? "spouse" : "relative");
   }
 
   // Create nodes in the documented order: root, ancestors, siblings,
