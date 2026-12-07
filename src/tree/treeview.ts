@@ -30,6 +30,14 @@ export function zoomAtPoint(
   return { scale, x: px - wx * scale, y: py - wy * scale };
 }
 
+/**
+ * Wheel zoom factor for one scroll event: smooth exponential step so
+ * small trackpad deltas give fine control, clamped per event.
+ */
+export function wheelZoomFactor(deltaY: number): number {
+  return Math.min(1.25, Math.max(0.8, Math.exp(-deltaY * 0.002)));
+}
+
 /** Drag offset: pure translation. */
 export function panBy(t: Transform, dx: number, dy: number): Transform {
   return { x: t.x + dx, y: t.y + dy, scale: t.scale };
@@ -533,7 +541,7 @@ export function renderTree(
     (e) => {
       e.preventDefault();
       const rect = svg.getBoundingClientRect();
-      const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
+      const factor = wheelZoomFactor(e.deltaY);
       transform = zoomAtPoint(
         transform,
         factor,
