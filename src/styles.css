@@ -488,6 +488,14 @@ li[data-status="warn"] .badge {
   overflow: hidden;
 }
 
+/* Dragging to pan must not select the card text; the person panel (outside
+   this subtree) stays selectable. */
+#tree-container,
+#tree-container svg {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 /* Tree node cards: subtle shadow (focus ring stays the SVG stroke). */
 #tree-container g[role="button"] rect {
   filter: drop-shadow(0 1px 2px rgb(43 39 35 / 0.18));
