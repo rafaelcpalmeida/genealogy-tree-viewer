@@ -7,6 +7,7 @@ import {
   familyBusPlan,
   layout,
   pyramidFamilyLayout,
+  type PositionedNode,
 } from "./layout";
 
 export interface Transform {
@@ -57,6 +58,27 @@ export function pinchZoom(
 ): Transform {
   if (oldDist <= 0 || newDist <= 0) return t;
   return zoomAtPoint(t, newDist / oldDist, midX, midY);
+}
+
+/** Per-person drag offset in world units. */
+export interface DragOffset {
+  dx: number;
+  dy: number;
+}
+
+/**
+ * Layout positions plus per-person drag offsets, for nodes and edges alike.
+ * Pure; the offsets are session-only state (a reload recomputes the tidy
+ * layout), so nothing here persists them.
+ */
+export function applyOffsets(
+  positioned: PositionedNode[],
+  offsets: ReadonlyMap<string, DragOffset>,
+): PositionedNode[] {
+  return positioned.map((p) => {
+    const off = offsets.get(p.node.id);
+    return off ? { ...p, x: p.x + off.dx, y: p.y + off.dy } : p;
+  });
 }
 
 export type RovingDirection =
@@ -248,7 +270,6 @@ export function renderTree(
     mode === "pyramid" && data
       ? pyramidFamilyLayout(data, diagram.nodes, diagram.edges)
       : layout(diagram.nodes, diagram.edges);
-  const byId = new Map(positioned.map((p) => [p.node.id, p]));
   // People with a partner in the diagram get a mauve inset outline, so
   // spouse status stays visible without changing role fills.
   const partnerIds = new Set(
@@ -315,81 +336,113 @@ export function renderTree(
   }
   applyTransform();
 
-  // Parent-child lines next, so nodes draw on top. Routed through family
-  // bus lines (one stub + horizontal bus + drops per family) so parallel
-  // children never produce crossing diagonals.
-  const EDGE_STROKE = "#c8bfae";
-  const EDGE_WIDTH = "1.5";
-  const busPlan = familyBusPlan(positioned, diagram.edges);
-  for (const d of busPlan.direct) {
-    viewport.append(
-      el("line", {
-        x1: String(d.x),
-        y1: String(d.fromY),
-        x2: String(d.x),
-        y2: String(d.toY),
-        fill: "none",
-        stroke: EDGE_STROKE,
-        "stroke-width": EDGE_WIDTH,
-      }),
-    );
-  }
-  const BUS_CAP_LEN = 8;
-  for (const bus of busPlan.buses) {
-    const line = (
-      x1: number,
-      y1: number,
-      x2: number,
-      y2: number,
-      extra: Record<string, string> = {},
-    ) =>
-      el("line", {
-        x1: String(x1),
-        y1: String(y1),
-        x2: String(x2),
-        y2: String(y2),
-        fill: "none",
-        stroke: EDGE_STROKE,
-        "stroke-width": EDGE_WIDTH,
-        ...extra,
-      });
-    viewport.append(line(bus.stubX, bus.stubY, bus.stubX, bus.busY));
-    viewport.append(line(bus.busMinX, bus.busY, bus.busMaxX, bus.busY));
-    for (const drop of bus.drops) {
-      viewport.append(line(drop.x, bus.busY, drop.x, drop.toY));
+  // Edges draw below the node cards; both layers are filled by redraw().
+  const edgeLayer = el("g", {});
+  const nodeLayer = el("g", {});
+  viewport.append(edgeLayer, nodeLayer);
+
+  // Per-person drag offsets in world units. Session-only: a reload
+  // recomputes the tidy layout, so the offsets are never persisted.
+  const offsets = new Map<string, DragOffset>();
+  let rafId = 0;
+
+  // Rebuild edges from offset positions and move the node cards to match,
+  // so every edge touching a dragged node follows it live.
+  function redraw(): void {
+    const pos = applyOffsets(positioned, offsets);
+    const posById = new Map(pos.map((p) => [p.node.id, p]));
+    edgeLayer.textContent = "";
+    // Parent-child lines, routed through family bus lines (one stub +
+    // horizontal bus + drops per family) so parallel children never
+    // produce crossing diagonals.
+    const EDGE_STROKE = "#c8bfae";
+    const EDGE_WIDTH = "1.5";
+    const busPlan = familyBusPlan(pos, diagram.edges);
+    for (const d of busPlan.direct) {
+      edgeLayer.append(
+        el("line", {
+          x1: String(d.x),
+          y1: String(d.fromY),
+          x2: String(d.x),
+          y2: String(d.toY),
+          fill: "none",
+          stroke: EDGE_STROKE,
+          "stroke-width": EDGE_WIDTH,
+        }),
+      );
     }
-    // End caps: short downward ticks at both bus ends, so buses sharing a
-    // height read as separate brackets instead of one continuous line.
-    viewport.append(
-      line(bus.busMinX, bus.busY, bus.busMinX, bus.busY + BUS_CAP_LEN, {
-        "data-bus-cap": "true",
-      }),
-    );
-    viewport.append(
-      line(bus.busMaxX, bus.busY, bus.busMaxX, bus.busY + BUS_CAP_LEN, {
-        "data-bus-cap": "true",
-      }),
-    );
+    const BUS_CAP_LEN = 8;
+    for (const bus of busPlan.buses) {
+      const line = (
+        x1: number,
+        y1: number,
+        x2: number,
+        y2: number,
+        extra: Record<string, string> = {},
+      ) =>
+        el("line", {
+          x1: String(x1),
+          y1: String(y1),
+          x2: String(x2),
+          y2: String(y2),
+          fill: "none",
+          stroke: EDGE_STROKE,
+          "stroke-width": EDGE_WIDTH,
+          ...extra,
+        });
+      edgeLayer.append(line(bus.stubX, bus.stubY, bus.stubX, bus.busY));
+      edgeLayer.append(line(bus.busMinX, bus.busY, bus.busMaxX, bus.busY));
+      for (const drop of bus.drops) {
+        edgeLayer.append(line(drop.x, bus.busY, drop.x, drop.toY));
+      }
+      // End caps: short downward ticks at both bus ends, so buses sharing a
+      // height read as separate brackets instead of one continuous line.
+      edgeLayer.append(
+        line(bus.busMinX, bus.busY, bus.busMinX, bus.busY + BUS_CAP_LEN, {
+          "data-bus-cap": "true",
+        }),
+      );
+      edgeLayer.append(
+        line(bus.busMaxX, bus.busY, bus.busMaxX, bus.busY + BUS_CAP_LEN, {
+          "data-bus-cap": "true",
+        }),
+      );
+    }
+    // Spouse links: distinct dashed style between the two nodes.
+    for (const edge of diagram.edges) {
+      if (edge.kind !== "spouse") continue;
+      const from = posById.get(edge.from);
+      const to = posById.get(edge.to);
+      if (!from || !to) continue;
+      const left = from.x <= to.x ? from : to;
+      const right = from.x <= to.x ? to : from;
+      edgeLayer.append(
+        el("line", {
+          x1: String(left.x + NODE_W),
+          y1: String(left.y + NODE_H / 2),
+          x2: String(right.x),
+          y2: String(right.y + NODE_H / 2),
+          stroke: "#d4a9c6",
+          "stroke-width": "2",
+          "stroke-dasharray": "6 4",
+        }),
+      );
+    }
+    for (const p of pos) {
+      nodeEls.get(p.node.id)?.setAttribute(
+        "transform",
+        `translate(${p.x} ${p.y})`,
+      );
+    }
   }
-  // Spouse links: distinct dashed style between the two nodes.
-  for (const edge of diagram.edges) {
-    if (edge.kind !== "spouse") continue;
-    const from = byId.get(edge.from);
-    const to = byId.get(edge.to);
-    if (!from || !to) continue;
-    const left = from.x <= to.x ? from : to;
-    const right = from.x <= to.x ? to : from;
-    viewport.append(
-      el("line", {
-        x1: String(left.x + NODE_W),
-        y1: String(left.y + NODE_H / 2),
-        x2: String(right.x),
-        y2: String(right.y + NODE_H / 2),
-        stroke: "#d4a9c6",
-        "stroke-width": "2",
-        "stroke-dasharray": "6 4",
-      }),
-    );
+
+  // One redraw per animation frame at most while dragging.
+  function scheduleRedraw(): void {
+    if (rafId !== 0) return;
+    rafId = requestAnimationFrame(() => {
+      rafId = 0;
+      redraw();
+    });
   }
 
   // Id of the node that currently has keyboard focus, for Enter/Space select.
@@ -418,6 +471,10 @@ export function renderTree(
     }
     onSelect(id);
   }
+
+  // A node drag ends with a click event; swallow that click so dragging
+  // never re-selects the person.
+  let suppressClick = false;
 
   svg.addEventListener("keydown", (e) => {
     const action = treeKeyAction(e.key);
@@ -568,9 +625,10 @@ export function renderTree(
   for (const p of positioned) {
     const roleStyle = ROLE_STYLE[p.node.role];
     const baseStroke = roleStyle.stroke;
+    const draggable = mode === "diagram";
     const g = el("g", {
       transform: `translate(${p.x} ${p.y})`,
-      cursor: "pointer",
+      cursor: draggable ? "grab" : "pointer",
       tabindex: "-1",
       role: "button",
       "aria-pressed": "false",
@@ -656,16 +714,71 @@ export function renderTree(
       yearsEl.textContent = years;
       g.append(yearsEl);
     }
+    if (draggable) {
+      // Dragging a node moves it; the canvas pan handler on the svg must
+      // not see the pointerdown, hence stopPropagation. Pointer capture
+      // keeps the drag alive outside the card, and pointer events cover
+      // touch (the container's touch-action: none prevents scroll hijack).
+      let nodeDrag: {
+        pointerId: number;
+        lastX: number;
+        lastY: number;
+        moved: boolean;
+      } | null = null;
+      g.addEventListener("pointerdown", (e) => {
+        e.stopPropagation();
+        nodeDrag = {
+          pointerId: e.pointerId,
+          lastX: e.clientX,
+          lastY: e.clientY,
+          moved: false,
+        };
+        g.setPointerCapture(e.pointerId);
+        g.style.cursor = "grabbing";
+      });
+      g.addEventListener("pointermove", (e) => {
+        if (!nodeDrag || e.pointerId !== nodeDrag.pointerId) return;
+        // Screen delta to world units: the viewport scale applies.
+        const dx = (e.clientX - nodeDrag.lastX) / transform.scale;
+        const dy = (e.clientY - nodeDrag.lastY) / transform.scale;
+        if (dx === 0 && dy === 0) return;
+        nodeDrag.lastX = e.clientX;
+        nodeDrag.lastY = e.clientY;
+        nodeDrag.moved = true;
+        const off = offsets.get(p.node.id) ?? { dx: 0, dy: 0 };
+        offsets.set(p.node.id, { dx: off.dx + dx, dy: off.dy + dy });
+        scheduleRedraw();
+      });
+      const endNodeDrag = (e: PointerEvent) => {
+        if (!nodeDrag || e.pointerId !== nodeDrag.pointerId) return;
+        if (nodeDrag.moved) suppressClick = true;
+        nodeDrag = null;
+        g.style.cursor = "grab";
+        // Capture may already be lost (e.g. browser took over); don't throw.
+        try {
+          g.releasePointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+      };
+      g.addEventListener("pointerup", endNodeDrag);
+      g.addEventListener("pointercancel", endNodeDrag);
+    }
     g.addEventListener("click", (e) => {
       e.stopPropagation();
+      if (suppressClick) {
+        suppressClick = false;
+        return;
+      }
       if (!dragged) select(p.node.id);
     });
     g.addEventListener("dblclick", (e) => {
       e.stopPropagation();
       onFocus(p.node.id);
     });
-    viewport.append(g);
+    nodeLayer.append(g);
   }
+  redraw();
   // Exactly one node starts in the tab order.
   setRoving(rovingId);
 }

@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
+import type { KinshipNode } from "./kinship";
+import { NODE_W, familyBusPlan, type PositionedNode } from "./layout";
 import {
   MAX_SCALE,
   MIN_SCALE,
+  applyOffsets,
   fitTransform,
   nextInstructionsId,
   panBy,
@@ -12,6 +15,7 @@ import {
   yearsLine,
   wheelZoomFactor,
   zoomAtPoint,
+  type DragOffset,
   type RovingNode,
 } from "./treeview";
 
@@ -22,6 +26,21 @@ function node(
   y: number,
 ): RovingNode {
   return { id, generation, x, y };
+}
+
+function positioned(id: string, x: number, y: number): PositionedNode {
+  const person: KinshipNode["person"] = {
+    id,
+    name: id,
+    sex: "U",
+    birthPlace: "",
+    birthDate: "",
+    deathPlace: "",
+    deathDate: "",
+    familyAsChild: "",
+    familiesAsSpouse: [],
+  };
+  return { node: { id, person, generation: 0, role: "root" }, x, y };
 }
 
 describe("treeKeyAction", () => {
@@ -304,5 +323,44 @@ describe("yearsLine", () => {
     expect(yearsLine("1890", "")).toBe("b. 1890");
     expect(yearsLine("", "1955")).toBe("d. 1955");
     expect(yearsLine("", "")).toBe("");
+  });
+});
+
+describe("applyOffsets", () => {
+  it("adds the per-person offset to the looked-up position", () => {
+    const positions = [positioned("a", 100, 200), positioned("b", 400, 200)];
+    const offsets = new Map<string, DragOffset>([["a", { dx: 30, dy: -15 }]]);
+    const result = applyOffsets(positions, offsets);
+    expect(result[0].x).toBe(130);
+    expect(result[0].y).toBe(185);
+    // People without an offset keep their base position.
+    expect(result[1].x).toBe(400);
+    expect(result[1].y).toBe(200);
+  });
+
+  it("without offsets every position is unchanged", () => {
+    const positions = [positioned("a", 10, 20), positioned("b", 30, 40)];
+    expect(applyOffsets(positions, new Map())).toEqual(positions);
+  });
+
+  it("offset positions feed edge routing: a dragged child moves its edge end", () => {
+    // Parent above (generation 0), child below (generation 1), aligned so
+    // the parent-child edge is a single direct vertical line. Dragging the
+    // child right shifts the edge's lower endpoint with it.
+    const parent = { ...positioned("p", 0, 0) };
+    const childBase = { ...positioned("c", 0, 0), node: { ...positioned("c", 0, 0).node, generation: 1 } };
+    const edges = [{ from: "c", to: "p", kind: "parent" as const }];
+    const childDragged = {
+      ...childBase,
+      x: childBase.x + 100,
+    };
+    const basePlan = familyBusPlan([parent, childBase], edges);
+    const dragPlan = familyBusPlan([parent, childDragged], edges);
+    // Aligned: one direct line at the shared center; dragged: the child's
+    // drop endpoint x follows the offset.
+    expect(basePlan.direct).toHaveLength(1);
+    expect(basePlan.direct[0].x).toBe(NODE_W / 2);
+    expect(dragPlan.direct).toHaveLength(0);
+    expect(dragPlan.buses[0].drops[0].x).toBe(100 + NODE_W / 2);
   });
 });
