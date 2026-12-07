@@ -185,6 +185,7 @@ const ROLE_STYLE: Record<KinshipRole, { fill: string; stroke: string }> = {
   root: { fill: "#dcebdd", stroke: "#4a7c59" },
   ancestor: { fill: "#f3efe5", stroke: "#c4bcab" },
   sibling: { fill: "#f3efe5", stroke: "#c4bcab" },
+  relative: { fill: "#f3efe5", stroke: "#c4bcab" },
   spouse: { fill: "#f2e7ef", stroke: "#c9a2bd" },
   descendant: { fill: "#eceeea", stroke: "#b9bdb4" },
 };
@@ -214,15 +215,15 @@ export function yearsLine(birthDate: string, deathDate: string): string {
  * SVG diagram with drag-pan, wheel-zoom (toward the cursor) and two-finger
  * pinch-zoom (about the pinch midpoint).
  * Click a node → onSelect(id); double-click → onFocus(id).
- * Returns a refit handle: re-fits the viewport to the container's current
- * size (e.g. after a window resize) without re-laying out the diagram.
+ * Opens centred on the root node at scale 1, so large diagrams stay readable;
+ * the "0" key still fits everything.
  */
 export function renderTree(
   container: HTMLElement,
   diagram: KinshipDiagram,
   onSelect: (id: string) => void,
   onFocus: (id: string) => void,
-): () => void {
+): void {
   container.textContent = "";
   const positioned = layout(diagram.nodes, diagram.edges);
   const byId = new Map(positioned.map((p) => [p.node.id, p]));
@@ -276,11 +277,18 @@ export function renderTree(
           width: NODE_W,
           height: NODE_H,
         }));
-  let transform: Transform = fitTransform(
-    fitRects,
-    svg.clientWidth || 800,
-    svg.clientHeight || 600,
-  );
+  // Readable start view: centre the root node in the container at scale 1
+  // instead of shrinking the whole diagram to fit. The "0" key still fits.
+  const rootNode = positioned.find((p) => p.node.role === "root");
+  let transform: Transform = rootNode
+    ? {
+        scale: 1,
+        x:
+          (svg.clientWidth || 800) / 2 - (rootNode.x + NODE_W / 2),
+        y:
+          (svg.clientHeight || 600) / 2 - (rootNode.y + NODE_H / 2),
+      }
+    : { x: 0, y: 0, scale: 1 };
 
   function applyTransform(): void {
     viewport.setAttribute(
@@ -289,15 +297,6 @@ export function renderTree(
     );
   }
   applyTransform();
-
-  const refit = (): void => {
-    transform = fitTransform(
-      fitRects,
-      svg.clientWidth || 800,
-      svg.clientHeight || 600,
-    );
-    applyTransform();
-  };
 
   // Family-group hulls first: soft rounded rectangles behind each spouse
   // unit and its children, tinted apart from the node fills.
@@ -652,7 +651,6 @@ export function renderTree(
   }
   // Exactly one node starts in the tab order.
   setRoving(rovingId);
-  return refit;
 }
 
 /**

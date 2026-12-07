@@ -32,9 +32,10 @@ test("the demo tree loads without a file: notice, markers, search and tree", asy
 
   // The Tree tab starts disabled; picking a person from the toolbar search
   // enables it and opens the tree. Grete Berger is one of the cousins in the
-  // fixture's cousin marriage — her child with her cousin is I27: root,
-  // 4 ancestors, 2 siblings, 2 descendants, and 2 spouses (her husband
-  // Rudolf and Heinrich Berger's second wife Sophie).
+  // fixture's cousin marriage — her whole connected family component is her
+  // tree: root, 4 ancestors, 4 siblings (including the half-siblings from
+  // her father's second marriage), 2 descendants, 8 spouses and 3 relatives
+  // (cousins and in-law branches).
   await expect(page.locator("#tab-tree")).toBeDisabled();
   await page.locator("#person-search").fill("Grete Berger");
   await page
@@ -45,7 +46,7 @@ test("the demo tree loads without a file: notice, markers, search and tree", asy
   await expect(page.locator("#tree-panel")).toBeVisible();
   await expect(
     page.locator('#tree-container g[role="button"]'),
-  ).toHaveCount(11);
+  ).toHaveCount(22);
   await expect(page.locator("#person-panel h2")).toHaveText("Grete Berger");
 });
 
@@ -82,6 +83,40 @@ test("partnered people get a mauve outline, the root does not", async ({
       .filter({ hasText: "1941–2017" })
       .locator("[data-partner-outline]"),
   ).toHaveCount(0);
+});
+
+test("family links in the person panel open that person's tree", async ({
+  page,
+}) => {
+  await waitUntilGeocoded(page);
+
+  // Open the demo tree at Otto Weber (I33), the father of Thomas Weber
+  // (I36). His panel lists his parents and his family (spouse and children).
+  await page.locator("#person-search").fill("Otto Weber");
+  await page
+    .locator("#search-results button")
+    .filter({ hasText: "Otto Weber" })
+    .first()
+    .click();
+  await expect(page.locator("#person-panel h2")).toHaveText("Otto Weber");
+
+  // The "Child: Thomas Weber" link re-roots the diagram on I36, and the
+  // panel heading follows the new person.
+  await page
+    .locator("#person-panel ul button")
+    .filter({ hasText: "Child: Thomas Weber" })
+    .click();
+  await expect(page.locator("#person-panel h2")).toHaveText("Thomas Weber");
+  // The diagram re-rooted on I36: the node that starts in the tab order is
+  // the new root.
+  const rootLabel = await page.evaluate(
+    () =>
+      document
+        .querySelector('#tree-container g[tabindex="0"]')
+        ?.getAttribute("aria-label"),
+  );
+  expect(rootLabel).toContain("Thomas Weber");
+  expect(rootLabel).toContain("root");
 });
 
 test("the demo notice hides after a user file loads", async ({ page }) => {

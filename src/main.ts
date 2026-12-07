@@ -32,9 +32,6 @@ const demoNotice = document.querySelector<HTMLElement>("#demo-notice")!;
 let gedcom: GedcomData | null = null;
 let currentPlaces: MapPlace[] = [];
 let currentMap: ReturnType<typeof renderMap> | null = null;
-// Refit handle for the current tree diagram (see renderTree); cleared
-// whenever the diagram is torn down or not drawn.
-let refitTree: (() => void) | null = null;
 // Counts loadGedcom calls so a stale load (e.g. the startup demo still
 // geocoding) cannot redraw over a file the user loaded afterwards.
 let loadCount = 0;
@@ -45,7 +42,6 @@ async function loadGedcom(text: string): Promise<void> {
   gedcom = parseGedcom(text);
   // Clear stale diagrams and search state from a previously loaded file.
   treeEl.textContent = "";
-  refitTree = null;
   personPanel.textContent = "";
   searchInput.value = "";
   searchResults.textContent = "";
@@ -104,14 +100,13 @@ function showTab(tab: "map" | "tree"): void {
   tabTreeBtn.classList.toggle("active", !onMap);
 }
 
-// Viewport resize: re-fit only the visible panel's viewport (tree view or
-// Leaflet map), debounced; the diagram layout itself never re-runs.
+// Viewport resize: only the Leaflet map needs a size hint — the tree SVG
+// scales with its container, so the diagram view is left alone. Debounced.
 let resizeTimer: ReturnType<typeof setTimeout> | undefined;
 window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     if (treePanel.hidden) currentMap?.invalidateSize();
-    else refitTree?.();
   }, 150);
 });
 
@@ -158,7 +153,7 @@ function openTree(personId: string): void {
 
 function drawTree(personId: string): void {
   if (!gedcom) return;
-  refitTree = renderTree(
+  renderTree(
     treeEl,
     buildKinship(gedcom, personId),
     (id) => renderPersonPanel(id),
@@ -184,15 +179,19 @@ function renderPersonPanel(personId: string): void {
   addDetail(dl, "Died", joinParts(person.deathDate, person.deathPlace));
   personPanel.append(dl);
 
-  // Family links: parents, spouses, children.
+  // Family links: parents, spouses, children — buttons that open that
+  // person's tree (same as "Focus here" on that person).
   const childFam = data.families[person.familyAsChild];
   if (childFam) {
     const parents = [childFam.husbandId, childFam.wifeId]
       .filter((id) => id && data.individuals[id])
-      .map((id) => data.individuals[id].name || id);
+      .map((id) => ({
+        label: data.individuals[id].name || id,
+        id,
+      }));
     if (parents.length > 0) {
       personPanel.append(detailHeading("Parents"));
-      personPanel.append(detailList(parents));
+      personPanel.append(detailLinkList(parents));
     }
   }
   for (const famId of person.familiesAsSpouse) {
@@ -201,14 +200,19 @@ function renderPersonPanel(personId: string): void {
     const spouseId = fam.husbandId === personId ? fam.wifeId : fam.husbandId;
     const spouse = spouseId ? data.individuals[spouseId] : undefined;
     const links = [
-      ...(spouse ? [`Spouse: ${spouse.name || spouse.id}`] : []),
+      ...(spouse
+        ? [{ label: `Spouse: ${spouse.name || spouse.id}`, id: spouseId! }]
+        : []),
       ...fam.childIds
         .filter((id) => data.individuals[id])
-        .map((id) => `Child: ${data.individuals[id].name || id}`),
+        .map((id) => ({
+          label: `Child: ${data.individuals[id].name || id}`,
+          id,
+        })),
     ];
     if (links.length > 0) {
       personPanel.append(detailHeading("Family"));
-      personPanel.append(detailList(links));
+      personPanel.append(detailLinkList(links));
     }
   }
 
@@ -238,11 +242,16 @@ function detailHeading(text: string): HTMLElement {
   return h;
 }
 
-function detailList(items: string[]): HTMLElement {
+function detailLinkList(items: { label: string; id: string }[]): HTMLElement {
   const ul = document.createElement("ul");
   for (const item of items) {
     const li = document.createElement("li");
-    li.textContent = item;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = item.label;
+    button.dataset.personId = item.id;
+    button.addEventListener("click", () => drawTree(item.id));
+    li.append(button);
     ul.append(li);
   }
   return ul;

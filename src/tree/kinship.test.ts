@@ -186,6 +186,102 @@ describe("buildKinship spouse role priority", () => {
   });
 });
 
+describe("buildKinship whole-family component", () => {
+  it("includes both marriages and all their children", () => {
+    // I1 has two wives: I2 (root) and I3. I4 is I2's child, I5 is I3's.
+    const data = makeData(
+      [
+        person("I1", { familiesAsSpouse: ["FA", "FB"] }),
+        person("I2", { familiesAsSpouse: ["FA"] }),
+        person("I3", { familiesAsSpouse: ["FB"] }),
+        person("I4", { familyAsChild: "FA" }),
+        person("I5", { familyAsChild: "FB" }),
+      ],
+      [
+        family("FA", { husbandId: "I1", wifeId: "I2", childIds: ["I4"] }),
+        family("FB", { husbandId: "I1", wifeId: "I3", childIds: ["I5"] }),
+      ],
+    );
+    const { nodes, edges } = buildKinship(data, "I2");
+    // Everyone in the component is present: the husband, his other wife,
+    // and the children of both marriages.
+    for (const id of ["I1", "I3", "I4", "I5"]) {
+      expect(nodes.some((n) => n.id === id)).toBe(true);
+    }
+    expect(nodeOf(nodes, "I1").role).toBe("spouse");
+    expect(nodeOf(nodes, "I4").role).toBe("descendant");
+    // I5 is the root's step-child through the husband's other marriage:
+    // no blood-line role and no spouse link of her own.
+    expect(nodeOf(nodes, "I5").role).toBe("relative");
+    expect(edges).toContainEqual({ from: "I4", to: "I1", kind: "parent" });
+    expect(edges).toContainEqual({ from: "I5", to: "I3", kind: "parent" });
+    expect(edges).toContainEqual({ from: "I1", to: "I3", kind: "spouse" });
+  });
+
+  it("includes a sibling's child as a relative", () => {
+    // R and SIB share parents P1/P2; SIB's child C is R's cousin.
+    const data = makeData(
+      [
+        person("R", { familyAsChild: "FP", familiesAsSpouse: [] }),
+        person("SIB", { familyAsChild: "FP", familiesAsSpouse: ["FS"] }),
+        person("SP", { familiesAsSpouse: ["FS"] }),
+        person("C", { familyAsChild: "FS" }),
+        person("P1"),
+        person("P2"),
+      ],
+      [
+        family("FP", { husbandId: "P1", wifeId: "P2", childIds: ["R", "SIB"] }),
+        family("FS", { husbandId: "SIB", wifeId: "SP", childIds: ["C"] }),
+      ],
+    );
+    const { nodes } = buildKinship(data, "R");
+    expect(nodeOf(nodes, "C").role).toBe("relative");
+    // A child sits one generation below its parent's row.
+    expect(nodeOf(nodes, "C").generation).toBe(1);
+    expect(nodeOf(nodes, "SP").role).toBe("spouse");
+  });
+
+  it("includes the spouse's parents as relatives", () => {
+    // R marries S; S's father SP (no spouse link of his own) joins in.
+    const data = makeData(
+      [
+        person("R", { familiesAsSpouse: ["FR"] }),
+        person("S", { familyAsChild: "FS", familiesAsSpouse: ["FR"] }),
+        person("SP", { familiesAsSpouse: [] }),
+      ],
+      [
+        family("FR", { husbandId: "R", wifeId: "S", childIds: [] }),
+        family("FS", { husbandId: "SP", childIds: ["S"] }),
+      ],
+    );
+    const { nodes, edges } = buildKinship(data, "R");
+    expect(nodeOf(nodes, "SP").role).toBe("relative");
+    // A parent sits one generation above their child's row.
+    expect(nodeOf(nodes, "SP").generation).toBe(-1);
+    expect(edges).toContainEqual({ from: "S", to: "SP", kind: "parent" });
+  });
+
+  it("treats a half-sibling from another family as a sibling", () => {
+    // R and H share father F but come from different FAMC families.
+    const data = makeData(
+      [
+        person("R", { familyAsChild: "F1" }),
+        person("H", { familyAsChild: "F2" }),
+        person("F", { familiesAsSpouse: ["F1", "F2"] }),
+        person("M1", { familiesAsSpouse: ["F1"] }),
+        person("M2", { familiesAsSpouse: ["F2"] }),
+      ],
+      [
+        family("F1", { husbandId: "F", wifeId: "M1", childIds: ["R"] }),
+        family("F2", { husbandId: "F", wifeId: "M2", childIds: ["H"] }),
+      ],
+    );
+    const { nodes } = buildKinship(data, "R");
+    expect(nodeOf(nodes, "H").role).toBe("sibling");
+    expect(nodeOf(nodes, "H").generation).toBe(0);
+  });
+});
+
 describe("buildKinship with pedigree collapse", () => {
   // Root's parents (F, M) are first cousins: their parents (A1, A2) are
   // siblings sharing the grandparent pair GP1/GP2.
