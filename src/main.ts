@@ -12,7 +12,7 @@ import {
 import { renderMap, type MapPlace } from "./map/mapview";
 import { collectPlaces, groupPlaces } from "./map/places";
 import { buildKinship } from "./tree/kinship";
-import { renderTree } from "./tree/treeview";
+import { renderTree, type TreeMode } from "./tree/treeview";
 
 document.title = "Genealogy Tree Viewer";
 
@@ -26,6 +26,12 @@ const listEl = document.querySelector<HTMLElement>("#places-list")!;
 const searchInput = document.querySelector<HTMLInputElement>("#person-search")!;
 const searchResults = document.querySelector<HTMLElement>("#search-results")!;
 const treeEl = document.querySelector<HTMLElement>("#tree-container")!;
+const modeDiagramBtn = document.querySelector<HTMLButtonElement>(
+  "#tree-mode-diagram",
+)!;
+const modePyramidBtn = document.querySelector<HTMLButtonElement>(
+  "#tree-mode-pyramid",
+)!;
 const personPanel = document.querySelector<HTMLElement>("#person-panel")!;
 const demoNotice = document.querySelector<HTMLElement>("#demo-notice")!;
 
@@ -35,6 +41,9 @@ let currentMap: ReturnType<typeof renderMap> | null = null;
 // Counts loadGedcom calls so a stale load (e.g. the startup demo still
 // geocoding) cannot redraw over a file the user loaded afterwards.
 let loadCount = 0;
+// Current tree root and view mode; re-rooting keeps the chosen mode.
+let currentRootId: string | null = null;
+let treeMode: TreeMode = "diagram";
 
 async function loadGedcom(text: string): Promise<void> {
   const load = ++loadCount;
@@ -47,6 +56,7 @@ async function loadGedcom(text: string): Promise<void> {
   searchResults.textContent = "";
   // The Tree tab stays gated on person selection; a new file resets to it.
   tabTreeBtn.disabled = true;
+  currentRootId = null;
   showTab("map");
   const groups = groupPlaces(collectPlaces(gedcom));
 
@@ -153,13 +163,33 @@ function openTree(personId: string): void {
 
 function drawTree(personId: string): void {
   if (!gedcom) return;
+  currentRootId = personId;
   renderTree(
     treeEl,
     buildKinship(gedcom, personId),
     (id) => renderPersonPanel(id),
     (id) => drawTree(id), // Focus here / double-click re-roots the diagram.
+    gedcom,
+    treeMode,
   );
   renderPersonPanel(personId);
+  updateModeButtons();
+}
+
+function updateModeButtons(): void {
+  modeDiagramBtn.setAttribute("aria-pressed", String(treeMode === "diagram"));
+  modePyramidBtn.setAttribute("aria-pressed", String(treeMode === "pyramid"));
+}
+
+// View-mode toggle: re-renders the current root in the chosen mode; the
+// mode survives re-rooting.
+modeDiagramBtn.addEventListener("click", () => setTreeMode("diagram"));
+modePyramidBtn.addEventListener("click", () => setTreeMode("pyramid"));
+
+function setTreeMode(mode: TreeMode): void {
+  treeMode = mode;
+  if (currentRootId) drawTree(currentRootId);
+  else updateModeButtons();
 }
 
 function renderPersonPanel(personId: string): void {

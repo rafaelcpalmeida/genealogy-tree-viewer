@@ -13,6 +13,7 @@ import {
   familyBusPlan,
   familyGroups,
   layout,
+  pyramidLayout,
   type FamilyGroup,
   type PositionedNode,
 } from "./layout";
@@ -356,6 +357,123 @@ describe("re-centering regressions", () => {
     // That shift overlapped packed neighbor Q, so the final resolve pass
     // pushed Q clear: Q sits exactly one gap right of the couple.
     expect(byId.get("Q")!.x).toBe(byId.get("P2")!.x + NODE_W + GAP_X);
+  });
+});
+
+describe("pyramidLayout", () => {
+  // Full three-generation pedigree: root R, parents Fat/Mot, and all four
+  // grandparents. Pyramid rows must be 1, 2, 4, centred, root at the bottom.
+  function threeGenData(): GedcomData {
+    return makeData(
+      [
+        person("R", { familyAsChild: "F_R" }),
+        person("Fat", { familyAsChild: "F_P", familiesAsSpouse: ["F_P"] }),
+        person("Mot", { familyAsChild: "F_M", familiesAsSpouse: ["F_M"] }),
+        person("Pf", { familiesAsSpouse: ["F_P"] }),
+        person("Pm", { familiesAsSpouse: ["F_P"] }),
+        person("Mf", { familiesAsSpouse: ["F_M"] }),
+        person("Mm", { familiesAsSpouse: ["F_M"] }),
+      ],
+      [
+        family("F_R", { husbandId: "Fat", wifeId: "Mot", childIds: ["R"] }),
+        family("F_P", { husbandId: "Pf", wifeId: "Pm", childIds: ["Fat"] }),
+        family("F_M", { husbandId: "Mf", wifeId: "Mm", childIds: ["Mot"] }),
+      ],
+    );
+  }
+
+  it("gives rows of 1, 2, 4 with correct centring and slot order", () => {
+    const data = threeGenData();
+    const { nodes, edges } = buildKinship(data, "R");
+    const positioned = pyramidLayout(data, nodes, edges);
+    expect(positioned).toHaveLength(7);
+    const byId = new Map(positioned.map((p) => [p.node.id, p]));
+    // Root at the bottom row (y = 0), centred at x = 0.
+    expect(byId.get("R")!.y).toBe(0);
+    expect(byId.get("R")!.x).toBe(0);
+    // Parents one row above, two people centred on the root.
+    expect(byId.get("Fat")!.y).toBe(-ROW_H);
+    expect(byId.get("Mot")!.y).toBe(-ROW_H);
+    expect(byId.get("Fat")!.x).toBe(-COL_W / 2);
+    expect(byId.get("Mot")!.x).toBe(COL_W / 2);
+    // Grandparents two rows above: four people, slot order Pf, Pm, Mf, Mm,
+    // centred on the root's column.
+    expect(byId.get("Pf")!.y).toBe(-2 * ROW_H);
+    const gpXs = ["Pf", "Pm", "Mf", "Mm"].map((id) => byId.get(id)!.x);
+    expect(gpXs).toEqual([
+      -1.5 * COL_W,
+      -0.5 * COL_W,
+      0.5 * COL_W,
+      1.5 * COL_W,
+    ]);
+    // One row per generation, no overlaps.
+    assertNoOverlaps(positioned);
+  });
+
+  it("leaves a gap when a parent is missing", () => {
+    // R's FAMC lists only the husband: the mother is absent.
+    const data = makeData(
+      [
+        person("R", { familyAsChild: "F_R" }),
+        person("Fat", { familyAsChild: "F_P" }),
+        person("Pf", {}),
+        person("Pm", {}),
+      ],
+      [
+        family("F_R", { husbandId: "Fat", childIds: ["R"] }),
+        family("F_P", { husbandId: "Pf", wifeId: "Pm", childIds: ["Fat"] }),
+      ],
+    );
+    const { nodes, edges } = buildKinship(data, "R");
+    const positioned = pyramidLayout(data, nodes, edges);
+    const ids = positioned.map((p) => p.node.id).sort();
+    expect(ids).toEqual(["Fat", "Pf", "Pm", "R"]);
+    const byId = new Map(positioned.map((p) => [p.node.id, p]));
+    // The mother's slot is simply absent; the father's row centres the one
+    // present parent, and the grandparents keep their slot order above.
+    expect(byId.get("Fat")!.x).toBe(0);
+    expect(byId.get("Pf")!.x).toBe(-COL_W / 2);
+    expect(byId.get("Pm")!.x).toBe(COL_W / 2);
+    expect(byId.get("Pf")!.y).toBeLessThan(byId.get("Fat")!.y);
+  });
+
+  it("dedupes a pedigree collapse to the first slot", () => {
+    // Cousin parents F and M share the grandparent pair GP1/GP2: the second
+    // path to them must not duplicate the nodes.
+    const data = cousinParentsData();
+    const { nodes, edges } = buildKinship(data, "R");
+    const positioned = pyramidLayout(data, nodes, edges);
+    const ids = positioned.map((p) => p.node.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    // R, F, M, A1, A2 and the shared GP couple — seven, each once.
+    expect(ids.sort()).toEqual(["A1", "A2", "F", "GP1", "GP2", "M", "R"]);
+    const gpRow = positioned.filter((p) => p.node.generation === -3);
+    expect(gpRow).toHaveLength(2);
+  });
+
+  it("excludes descendants, spouses and relatives", () => {
+    const data = makeData(
+      [
+        person("R", {
+          familyAsChild: "F_R",
+          familiesAsSpouse: ["F_S"],
+        }),
+        person("S", { familiesAsSpouse: ["F_S"] }),
+        person("C", { familyAsChild: "F_S" }),
+        person("Fat", { familyAsChild: "F_P" }),
+      ],
+      [
+        family("F_R", { husbandId: "Fat", childIds: [] }),
+        family("F_S", { husbandId: "R", wifeId: "S", childIds: ["C"] }),
+        family("F_P", { childIds: ["Fat"] }),
+      ],
+    );
+    const { nodes, edges } = buildKinship(data, "R");
+    const positioned = pyramidLayout(data, nodes, edges);
+    const ids = positioned.map((p) => p.node.id).sort();
+    // Only the root and the one existing ancestor; spouse S, child C and
+    // the empty FAMC family's missing parents stay out.
+    expect(ids).toEqual(["Fat", "R"]);
   });
 });
 
