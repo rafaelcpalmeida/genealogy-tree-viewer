@@ -49,6 +49,41 @@ test("the demo tree loads without a file: notice, markers, search and tree", asy
   await expect(page.locator("#person-panel h2")).toHaveText("Grete Berger");
 });
 
+test("partnered people get a mauve outline, the root does not", async ({
+  page,
+}) => {
+  await waitUntilGeocoded(page);
+
+  // Open the demo tree at I36 (Thomas Weber). His parents Otto Weber (I33)
+  // and Klara Schneider (I34) are blood relatives and each other's partners.
+  // The demo has two Thomas Webers (I9 and I36); the search lists them in
+  // id order, and I36 is the second.
+  await page.locator("#person-search").fill("Thomas Weber");
+  await page
+    .locator("#search-results button")
+    .filter({ hasText: "Thomas Weber" })
+    .nth(1)
+    .click();
+  await expect(page.locator("#tree-panel")).toBeVisible();
+
+  // At least one partner outline exists, and it is on Otto Weber's card…
+  await expect(
+    page.locator('#tree-container [data-partner-outline]').first(),
+  ).toBeVisible();
+  const cards = page.locator('#tree-container g[role="button"]');
+  await expect(
+    cards.filter({ hasText: "Otto Weber" }).locator("[data-partner-outline]"),
+  ).toHaveCount(1);
+  // …while the root card (I36, born 1941) has none. The name filter alone
+  // would also match his ancestor Thomas Weber (I9), who has a partner.
+  await expect(
+    cards
+      .filter({ hasText: "Thomas Weber" })
+      .filter({ hasText: "1941–2017" })
+      .locator("[data-partner-outline]"),
+  ).toHaveCount(0);
+});
+
 test("the demo notice hides after a user file loads", async ({ page }) => {
   await expect(page.locator("#demo-notice")).toBeVisible();
   await uploadGedcom(page, FIXTURE);

@@ -79,8 +79,8 @@ describe("buildKinship", () => {
     );
     const { nodes } = buildKinship(data, "R");
     expect(nodeOf(nodes, "C1").generation).toBe(1);
-    // C1 has a partner in the diagram, so the spouse role wins.
-    expect(nodeOf(nodes, "C1").role).toBe("spouse");
+    // C1 has a partner in the diagram but keeps its blood-line role.
+    expect(nodeOf(nodes, "C1").role).toBe("descendant");
     expect(nodeOf(nodes, "G1").generation).toBe(2);
     expect(nodeOf(nodes, "G1").role).toBe("descendant");
   });
@@ -142,12 +142,13 @@ describe("buildKinship", () => {
 });
 
 describe("buildKinship spouse role priority", () => {
-  it("gives blood-relative couples the spouse role (demo GEDCOM)", () => {
+  it("keeps blood-line roles for partners (demo GEDCOM)", () => {
     // I33 and I34 are the parents of root I36 and each other's partners.
-    const { nodes } = buildKinship(parseGedcom(demoGed), "I36");
+    const { nodes, edges } = buildKinship(parseGedcom(demoGed), "I36");
     expect(nodeOf(nodes, "I36").role).toBe("root");
-    expect(nodeOf(nodes, "I33").role).toBe("spouse");
-    expect(nodeOf(nodes, "I34").role).toBe("spouse");
+    expect(nodeOf(nodes, "I33").role).toBe("ancestor");
+    expect(nodeOf(nodes, "I34").role).toBe("ancestor");
+    expect(edges).toContainEqual({ from: "I33", to: "I34", kind: "spouse" });
   });
 
   it("keeps an ancestor without a partner in the diagram as ancestor", () => {
@@ -163,7 +164,7 @@ describe("buildKinship spouse role priority", () => {
     expect(nodeOf(nodes, "P1").role).toBe("ancestor");
   });
 
-  it("gives a sibling with a partner the spouse role", () => {
+  it("keeps a sibling with a partner as sibling", () => {
     const data = makeData(
       [
         person("R", { familyAsChild: "FAM_R" }),
@@ -178,7 +179,7 @@ describe("buildKinship spouse role priority", () => {
       ],
     );
     const { nodes, edges } = buildKinship(data, "R");
-    expect(nodeOf(nodes, "SIB").role).toBe("spouse");
+    expect(nodeOf(nodes, "SIB").role).toBe("sibling");
     expect(nodeOf(nodes, "SIB").generation).toBe(0);
     expect(nodeOf(nodes, "SP").role).toBe("spouse");
     expect(edges).toContainEqual({ from: "SIB", to: "SP", kind: "spouse" });
