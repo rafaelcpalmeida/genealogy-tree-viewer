@@ -366,8 +366,15 @@ export function renderTree(
       }),
     );
   }
+  const BUS_CAP_LEN = 8;
   for (const bus of busPlan.buses) {
-    const line = (x1: number, y1: number, x2: number, y2: number) =>
+    const line = (
+      x1: number,
+      y1: number,
+      x2: number,
+      y2: number,
+      extra: Record<string, string> = {},
+    ) =>
       el("line", {
         x1: String(x1),
         y1: String(y1),
@@ -376,12 +383,25 @@ export function renderTree(
         fill: "none",
         stroke: EDGE_STROKE,
         "stroke-width": EDGE_WIDTH,
+        ...extra,
       });
     viewport.append(line(bus.stubX, bus.stubY, bus.stubX, bus.busY));
     viewport.append(line(bus.busMinX, bus.busY, bus.busMaxX, bus.busY));
     for (const drop of bus.drops) {
       viewport.append(line(drop.x, bus.busY, drop.x, drop.toY));
     }
+    // End caps: short downward ticks at both bus ends, so buses sharing a
+    // height read as separate brackets instead of one continuous line.
+    viewport.append(
+      line(bus.busMinX, bus.busY, bus.busMinX, bus.busY + BUS_CAP_LEN, {
+        "data-bus-cap": "true",
+      }),
+    );
+    viewport.append(
+      line(bus.busMaxX, bus.busY, bus.busMaxX, bus.busY + BUS_CAP_LEN, {
+        "data-bus-cap": "true",
+      }),
+    );
   }
   // Spouse links: distinct dashed style between the two nodes. Pyramid
   // mode has no spouses, so it skips them.
