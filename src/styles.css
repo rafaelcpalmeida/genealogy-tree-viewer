@@ -403,16 +403,19 @@ li[data-status="warn"] .badge {
   background: var(--primary-strong);
 }
 
-/* Tree panel: diagram */
+/* Tree panel: diagram. Modes and zoom controls share one row so the
+   tree keeps its full height. */
 .tree-main {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   gap: var(--space-2);
   min-width: 0;
 }
 
 /* Diagram/Pyramid toggle above the tree. */
 .tree-modes {
+  grid-area: 1 / 1;
   display: inline-flex;
   gap: var(--space-2);
 }
@@ -422,6 +425,20 @@ li[data-status="warn"] .badge {
   border-color: var(--primary);
   color: #fff;
   font-weight: 600;
+}
+
+/* Zoom controls above the diagram, right-aligned on the same row. */
+.tree-controls {
+  grid-area: 1 / 2;
+  justify-self: end;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.tree-controls button {
+  min-width: 2.5rem;
+  font-size: 1.25rem;
+  line-height: 1;
 }
 
 /* Person search lives in the toolbar; results drop down under the input. */
@@ -477,8 +494,7 @@ li[data-status="warn"] .badge {
 }
 
 #tree-container {
-  flex: 1;
-  height: 100%;
+  grid-area: 2 / 1 / 3 / -1;
   width: 100%;
   min-height: 0;
   border: 1px solid var(--line);
@@ -584,6 +600,7 @@ li[data-status="warn"] .badge {
   /* Comfortable tap targets. */
   .file-button,
   .tabs button,
+  .tree-controls button,
   .tree-modes button {
     min-height: 40px;
   }

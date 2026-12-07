@@ -10,6 +10,7 @@ import {
   rovingTarget,
   treeKeyAction,
   yearsLine,
+  wheelZoomFactor,
   zoomAtPoint,
   type RovingNode,
 } from "./treeview";
@@ -230,6 +231,26 @@ describe("zoomAtPoint", () => {
     expect(zoomAtPoint({ x: 0, y: 0, scale: 0.3 }, 0.01, 0, 0).scale).toBe(
       0.2,
     );
+  });
+});
+
+describe("wheelZoomFactor", () => {
+  it("gives small deltas a near-1 factor", () => {
+    expect(wheelZoomFactor(-2)).toBeCloseTo(Math.exp(0.004), 12);
+    expect(wheelZoomFactor(2)).toBeCloseTo(Math.exp(-0.004), 12);
+  });
+
+  it("clamps large deltas at 0.8 and 1.25", () => {
+    expect(wheelZoomFactor(-10000)).toBe(1.25);
+    expect(wheelZoomFactor(10000)).toBe(0.8);
+    expect(wheelZoomFactor(-100000)).toBe(1.25);
+    expect(wheelZoomFactor(100000)).toBe(0.8);
+  });
+
+  it("zooms in for negative deltaY and out for positive", () => {
+    expect(wheelZoomFactor(-100)).toBeGreaterThan(1);
+    expect(wheelZoomFactor(100)).toBeLessThan(1);
+    expect(wheelZoomFactor(0)).toBe(1);
   });
 });
 
