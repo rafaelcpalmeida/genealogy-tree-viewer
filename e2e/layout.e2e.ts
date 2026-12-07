@@ -28,7 +28,7 @@ test("tree SVG fills at least 60% of the viewport height", async ({
   expect(ratio).toBeGreaterThanOrEqual(0.6);
 });
 
-test("resize re-fits the tree view without re-laying out the diagram", async ({
+test("resize leaves the tree transform alone (the SVG scales with its container)", async ({
   page,
 }) => {
   await uploadGedcom(page, FIXTURE);
@@ -51,13 +51,13 @@ test("resize re-fits the tree view without re-laying out the diagram", async ({
     );
   const before = await transformOf();
 
-  // The debounced resize listener re-fits the viewport to the new size.
+  // The debounced resize listener no longer re-fits the tree; only the
+  // Leaflet map needs a size hint.
   await page.setViewportSize({ width: 1000, height: 900 });
-  await expect
-    .poll(transformOf, { timeout: 5_000 })
-    .not.toBe(before);
+  await page.waitForTimeout(400); // Longer than the 150ms resize debounce.
+  expect(await transformOf()).toBe(before);
 
-  // Node count is unchanged: the diagram was not re-laid out.
+  // Node count is unchanged: nothing was re-laid out.
   await expect(page.locator('#tree-container g[role="button"]')).toHaveCount(
     7,
   );

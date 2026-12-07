@@ -5,7 +5,8 @@ export type KinshipRole =
   | "ancestor"
   | "sibling"
   | "spouse"
-  | "descendant";
+  | "descendant"
+  | "relative";
 
 export interface KinshipNode {
   id: string;
@@ -28,13 +29,20 @@ export interface KinshipDiagram {
 }
 
 /**
- * Relatives of `rootId`: ancestors above (FAMC links), descendants below
- * (FAM CHID links), siblings and spouses at their partner's generation.
- * Cycle-safe against malformed data; spouse's own parents are not included.
- * Node order is deterministic: root, ancestors, siblings, descendants, spouses.
- * Roles are blood-line first: the "spouse" role is only for partners with no
- * blood-line role in the diagram. Partner status is shown by the view, not by
- * the role.
+ * The whole connected family component of `rootId`: everyone reachable over
+ * undirected parent-child links (FAMC and FAM CHID, both directions) and
+ * spouse links (both directions) — both marriages and all their children,
+ * siblings' families, in-laws and cousins. The spouse's own parents ARE
+ * included. Cycle-safe against malformed data via the visited set.
+ *
+ * Roles keep the blood-line first: "ancestor" and "descendant" are the old
+ * FAMC/CHID walks, "sibling" shares at least one parent with the root.
+ * Partners with no blood-line role get "spouse"; everyone else (cousins,
+ * in-laws, step-children of spouses, ...) is "relative". Partner status is
+ * shown by the view, not by the role.
+ *
+ * Node order is deterministic: root, ancestors, siblings, descendants, then
+ * the rest in component-discovery order.
  */
 export function buildKinship(
   data: GedcomData,
@@ -54,8 +62,6 @@ export function buildKinship(
   ): KinshipNode | null {
     const person = data.individuals[id];
     if (!person) return null;
-    const existing = byId.get(id);
-    if (existing) return existing;
     const node: KinshipNode = { id, person, generation, role };
     byId.set(id, node);
     nodes.push(node);
@@ -73,80 +79,192 @@ export function buildKinship(
     edges.push({ from, to, kind });
   }
 
-  const root = addNode(rootId, 0, "root")!;
+  /** The parents listed in a person's FAMC family, in husband-then-wife order. */
+  function parentsOf(id: string): string[] {
+    const person = data.individuals[id];
+    if (!person) return [];
+    const fam = data.families[person.familyAsChild];
+    if (!fam) return [];
+    return [fam.husbandId, fam.wifeId];
+  }
 
-  // Ancestors upward via FAMC.
-  const upQueue: string[] = [rootId];
+  /**
+   * Connected component of `rootId` over undirected adjacency: parent-child
+   * links both ways (FAMC and FAM CHID) and spouse links. Each family a
+   * person is referenced in (FAMC or FAMS) brings in all its members —
+   * spouses and co-children alike — so siblings' families and a spouse's
+   * other family are reached even when reverse links are missing. The
+   * visited set keeps FAMC/CHID cycles safe. Returns ids in discovery order,
+   * root first.
+   */
+  const component: string[] = [rootId];
+  const inComponent = new Set<string>([rootId]);
+  const queue: string[] = [rootId];
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    const person = data.individuals[id];
+    const candidates: string[] = [];
+    const famIds = [person.familyAsChild, ...person.familiesAsSpouse];
+    for (const famId of famIds) {
+      const fam = data.families[famId];
+      if (!fam) continue;
+      candidates.push(fam.husbandId, fam.wifeId, ...fam.childIds);
+    }
+    for (const next of candidates) {
+      if (!next || inComponent.has(next) || !data.individuals[next]) continue;
+      inComponent.add(next);
+      component.push(next);
+      queue.push(next);
+    }
+  }
+
+  // Roles and generations. Blood-line walks keep their old semantics; the
+  // visited sets make them safe over the (larger) component.
+  const genOf = new Map<string, number>([[rootId, 0]]);
+  const roleOf = new Map<string, KinshipRole>([[rootId, "root"]]);
+
+  // Ancestors upward via FAMC: generation is -depth from the root.
+  const upQueue: Array<[string, number]> = [[rootId, 0]];
   while (upQueue.length > 0) {
-    const node = byId.get(upQueue.shift()!)!;
-    const fam = data.families[node.person.familyAsChild];
-    if (!fam) continue;
-    for (const parentId of [fam.husbandId, fam.wifeId]) {
-      // Skip already-visited ids: re-enqueuing them would loop forever on
-      // pedigree collapse or a FAMC cycle (addNode returns existing nodes).
-      if (!parentId || byId.has(parentId)) continue;
-      const created = addNode(parentId, node.generation - 1, "ancestor");
-      if (created && created !== node) upQueue.push(parentId);
+    const [id, gen] = upQueue.shift()!;
+    for (const parentId of parentsOf(id)) {
+      if (!parentId || parentId === rootId || genOf.has(parentId)) continue;
+      genOf.set(parentId, gen - 1);
+      roleOf.set(parentId, "ancestor");
+      upQueue.push([parentId, gen - 1]);
     }
   }
 
-  // Siblings: other children of the root's family as child.
-  const rootFam = data.families[root.person.familyAsChild];
-  if (rootFam) {
-    for (const siblingId of rootFam.childIds) {
-      if (siblingId !== rootId) addNode(siblingId, 0, "sibling");
-    }
-  }
-
-  // Descendants downward via FAM CHID.
+  // Descendants downward via FAM CHID: generation is +depth from the root.
   const downQueue: string[] = [rootId];
   while (downQueue.length > 0) {
-    const node = byId.get(downQueue.shift()!)!;
-    for (const famId of node.person.familiesAsSpouse) {
+    const id = downQueue.shift()!;
+    for (const famId of data.individuals[id].familiesAsSpouse) {
       const fam = data.families[famId];
       if (!fam) continue;
       for (const childId of fam.childIds) {
-        // Same guard as the upward walk: only enqueue newly created nodes.
-        if (byId.has(childId)) continue;
-        const created = addNode(childId, node.generation + 1, "descendant");
-        if (created && created !== node) downQueue.push(childId);
+        if (!inComponent.has(childId) || genOf.has(childId)) continue;
+        genOf.set(childId, genOf.get(id)! + 1);
+        roleOf.set(childId, "descendant");
+        downQueue.push(childId);
       }
     }
   }
 
-  // Spouses of every included person, at that person's generation. Index-based
-  // so spouses added here are walked too (their partners get the spouse role).
-  for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i];
-    for (const famId of node.person.familiesAsSpouse) {
+  // Siblings: component members sharing at least one parent with the root
+  // (the root's FAMC parents; this also catches half-siblings from another
+  // family). Blood-line roles win, so already-assigned ids keep theirs.
+  const rootParents = new Set(parentsOf(rootId));
+  for (const id of component) {
+    if (roleOf.has(id) || id === rootId) continue;
+    if (parentsOf(id).some((p) => p && rootParents.has(p))) {
+      genOf.set(id, 0);
+      roleOf.set(id, "sibling");
+    }
+  }
+
+  // Generations for everyone else: spread outward from the blood-line nodes
+  // — a spouse sits at the partner's generation, a child one below its
+  // parent, a parent one above its child. First assignment wins; anything
+  // still unassigned (disconnected malformed data) falls back to 0.
+  const rest = new Set(component.filter((id) => !genOf.has(id)));
+  const spreadQueue: string[] = component.filter((id) => genOf.has(id));
+  while (spreadQueue.length > 0) {
+    const id = spreadQueue.shift()!;
+    const gen = genOf.get(id)!;
+    const person = data.individuals[id];
+    const steps: Array<[string, number]> = [];
+    for (const parentId of parentsOf(id)) steps.push([parentId, gen - 1]);
+    for (const famId of person.familiesAsSpouse) {
       const fam = data.families[famId];
       if (!fam) continue;
       const partnerId =
-        fam.husbandId === node.id ? fam.wifeId : fam.husbandId;
-      if (!partnerId || partnerId === node.id) continue;
-      if (!data.individuals[partnerId]) continue;
-      // Partners with no blood-line role in the diagram join as "spouse";
-      // existing nodes keep their role.
-      if (!byId.has(partnerId)) addNode(partnerId, node.generation, "spouse");
-      addEdge(node.id, partnerId, "spouse");
+        fam.husbandId === id ? fam.wifeId : fam.husbandId;
+      if (partnerId) steps.push([partnerId, gen]);
+      for (const childId of fam.childIds) steps.push([childId, gen + 1]);
+    }
+    for (const [nextId, nextGen] of steps) {
+      if (!nextId || !rest.delete(nextId)) continue;
+      genOf.set(nextId, nextGen);
+      spreadQueue.push(nextId);
     }
   }
 
-  // Parent edges: from an included child to each included parent. A shared
-  // ancestor (pedigree collapse) keeps one incoming edge per path.
-  for (const node of nodes) {
-    const childFam = data.families[node.person.familyAsChild];
-    if (childFam) {
-      for (const parentId of [childFam.husbandId, childFam.wifeId]) {
-        if (parentId && byId.has(parentId)) addEdge(node.id, parentId, "parent");
+  // Spouse-link flag for the role split: partners with no blood-line role
+  // become "spouse", everyone else "relative".
+  const hasSpouseLink = new Set<string>();
+  for (const id of component) {
+    for (const famId of data.individuals[id].familiesAsSpouse) {
+      const fam = data.families[famId];
+      if (!fam) continue;
+      const partnerId =
+        fam.husbandId === id ? fam.wifeId : fam.husbandId;
+      if (!partnerId || partnerId === id || !inComponent.has(partnerId)) {
+        continue;
+      }
+      hasSpouseLink.add(id);
+      hasSpouseLink.add(partnerId);
+    }
+  }
+  for (const id of component) {
+    if (roleOf.has(id)) continue;
+    roleOf.set(id, hasSpouseLink.has(id) ? "spouse" : "relative");
+  }
+
+  // Create nodes in the documented order: root, ancestors, siblings,
+  // descendants, then the rest in component-discovery order.
+  addNode(rootId, 0, "root")!;
+  for (const id of component) {
+    if (roleOf.get(id) === "ancestor") addNode(id, genOf.get(id)!, "ancestor");
+  }
+  for (const id of component) {
+    if (roleOf.get(id) === "sibling") addNode(id, genOf.get(id)!, "sibling");
+  }
+  for (const id of component) {
+    if (roleOf.get(id) === "descendant") {
+      addNode(id, genOf.get(id)!, "descendant");
+    }
+  }
+  for (const id of component) {
+    if (roleOf.get(id) === "spouse" || roleOf.get(id) === "relative") {
+      addNode(id, genOf.get(id) ?? 0, roleOf.get(id)!);
+    }
+  }
+
+  // Parent edges: child → each listed parent, from both the FAMC family and
+  // the families the person appears as spouse in. A shared ancestor
+  // (pedigree collapse) keeps one incoming edge per path.
+  for (const id of component) {
+    for (const parentId of parentsOf(id)) {
+      if (parentId && inComponent.has(parentId)) {
+        addEdge(id, parentId, "parent");
       }
     }
-    for (const famId of node.person.familiesAsSpouse) {
+    for (const famId of data.individuals[id].familiesAsSpouse) {
       const fam = data.families[famId];
       if (!fam) continue;
       for (const childId of fam.childIds) {
-        if (byId.has(childId)) addEdge(childId, node.id, "parent");
+        if (!inComponent.has(childId)) continue;
+        for (const parentId of [fam.husbandId, fam.wifeId]) {
+          if (parentId && inComponent.has(parentId)) {
+            addEdge(childId, parentId, "parent");
+          }
+        }
       }
+    }
+  }
+
+  // Spouse edges between included partners.
+  for (const famId of Object.keys(data.families)) {
+    const fam = data.families[famId];
+    if (
+      fam.husbandId &&
+      fam.wifeId &&
+      fam.husbandId !== fam.wifeId &&
+      inComponent.has(fam.husbandId) &&
+      inComponent.has(fam.wifeId)
+    ) {
+      addEdge(fam.husbandId, fam.wifeId, "spouse");
     }
   }
 

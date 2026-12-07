@@ -369,6 +369,27 @@ li[data-status="warn"] .badge {
   color: var(--ink-soft);
 }
 
+/* Family links (parents, spouses, children): plain-text buttons that open
+   that person's tree — panel font, no chrome, underline on hover. */
+#person-panel ul button {
+  background: none;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+
+#person-panel ul button:hover {
+  background: none;
+  text-decoration: underline;
+}
+
+#person-panel ul button:active {
+  transform: none;
+}
+
 #person-panel > button {
   margin-top: var(--space-3);
   width: 100%;
