@@ -16,6 +16,13 @@ export interface KinshipNode {
   role: KinshipRole;
 }
 
+/**
+ * "family" (default): the whole connected component. "spine": the clean
+ * blood line only — root, ancestors, descendants, the root's siblings, and
+ * the spouses of those people.
+ */
+export type KinshipScope = "spine" | "family";
+
 export interface KinshipEdge {
   from: string;
   to: string;
@@ -29,11 +36,15 @@ export interface KinshipDiagram {
 }
 
 /**
- * The whole connected family component of `rootId`: everyone reachable over
- * undirected parent-child links (FAMC and FAM CHID, both directions) and
- * spouse links (both directions) — both marriages and all their children,
- * siblings' families, in-laws and cousins. The spouse's own parents ARE
- * included. Cycle-safe against malformed data via the visited set.
+ * Two scopes over `rootId`. "family" (default): the whole connected family
+ * component — everyone reachable over undirected parent-child links (FAMC
+ * and FAM CHID, both directions) and spouse links (both directions): both
+ * marriages and all their children, siblings' families, in-laws and cousins.
+ * The spouse's own parents ARE included. "spine": the clean blood line —
+ * root, ancestors via FAMC, descendants via CHID, the root's siblings, and
+ * the spouses of any of those; in-laws, cousins and every other non-blood-
+ * line chain are left out. A shared ancestor (pedigree collapse) is one node
+ * in both scopes. Cycle-safe against malformed data via the visited set.
  *
  * Roles keep the blood-line first: "ancestor" and "descendant" are the old
  * FAMC/CHID walks, "sibling" shares at least one parent with the root.
@@ -48,6 +59,7 @@ export interface KinshipDiagram {
 export function buildKinship(
   data: GedcomData,
   rootId: string,
+  scope: KinshipScope = "family",
 ): KinshipDiagram {
   const nodes: KinshipNode[] = [];
   const byId = new Map<string, KinshipNode>();
@@ -117,6 +129,58 @@ export function buildKinship(
       component.push(next);
       queue.push(next);
     }
+  }
+
+  if (scope === "spine") {
+    // Blood line: root, FAMC ancestors, CHID descendants and the root's
+    // siblings (sharing at least one parent with the root).
+    const blood = new Set<string>([rootId]);
+    const up: string[] = [rootId];
+    while (up.length > 0) {
+      for (const parentId of parentsOf(up.shift()!)) {
+        if (!parentId || blood.has(parentId)) continue;
+        if (!data.individuals[parentId]) continue;
+        blood.add(parentId);
+        up.push(parentId);
+      }
+    }
+    const down: string[] = [rootId];
+    while (down.length > 0) {
+      const id = down.shift()!;
+      for (const famId of data.individuals[id].familiesAsSpouse) {
+        const fam = data.families[famId];
+        if (!fam) continue;
+        for (const childId of fam.childIds) {
+          if (!data.individuals[childId] || blood.has(childId)) continue;
+          blood.add(childId);
+          down.push(childId);
+        }
+      }
+    }
+    const rootParents = new Set(parentsOf(rootId));
+    for (const id of component) {
+      if (id === rootId || blood.has(id)) continue;
+      if (parentsOf(id).some((p) => p && rootParents.has(p))) blood.add(id);
+    }
+    // Spouses of blood-line people join the spine; nobody else does, so
+    // in-law chains (spouse's parents, siblings' descendants' families)
+    // stay out.
+    const keep = new Set(blood);
+    for (const id of component) {
+      if (!blood.has(id)) continue;
+      for (const famId of data.individuals[id].familiesAsSpouse) {
+        const fam = data.families[famId];
+        if (!fam) continue;
+        const partnerId =
+          fam.husbandId === id ? fam.wifeId : fam.husbandId;
+        if (partnerId && data.individuals[partnerId]) keep.add(partnerId);
+      }
+    }
+    const narrowed = component.filter((id) => keep.has(id));
+    component.length = 0;
+    component.push(...narrowed);
+    inComponent.clear();
+    for (const id of narrowed) inComponent.add(id);
   }
 
   // Roles and generations. Blood-line walks keep their old semantics; the
