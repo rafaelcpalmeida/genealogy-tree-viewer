@@ -704,6 +704,66 @@ describe("familyBusPlan", () => {
     expect(bus.drops).toEqual([{ x: cc, toY: c.y }]);
   });
 
+  it("keeps two same-gap buses with disjoint spans at the mid-row height", () => {
+    // Two unrelated couples in generation 0, one child each in generation 1:
+    // both buses sit in the same row gap, but their spans are disjoint, so
+    // the greedy stagger must not move either one.
+    const nodes = [
+      mk("A", 0),
+      mk("B", 0),
+      mk("C", 0),
+      mk("D", 0),
+      mk("E", 1),
+      mk("F", 1),
+    ];
+    const edges: KinshipEdge[] = [
+      { from: "A", to: "B", kind: "spouse" },
+      { from: "C", to: "D", kind: "spouse" },
+      { from: "E", to: "A", kind: "parent" },
+      { from: "E", to: "B", kind: "parent" },
+      { from: "F", to: "C", kind: "parent" },
+      { from: "F", to: "D", kind: "parent" },
+    ];
+    const positioned = layout(nodes, edges);
+    const plan = familyBusPlan(positioned, edges);
+    expect(plan.buses).toHaveLength(2);
+    const [left, right] = [...plan.buses].sort(
+      (a, b) => a.busMinX - b.busMinX,
+    );
+    expect(left.busMaxX).toBeLessThan(right.busMinX);
+    expect(left.busY).toBe(right.busY);
+    for (const bus of plan.buses) {
+      const childTopY = Math.min(...bus.drops.map((d) => d.toY));
+      expect(bus.busY).toBeGreaterThan(bus.stubY);
+      expect(bus.busY).toBeLessThan(childTopY);
+    }
+  });
+
+  it("greedy stagger separates overlapping same-gap buses in the demo tree", () => {
+    // At root I6 three families route children through buses in the same
+    // row gap with pairwise-overlapping spans; the greedy offsets must keep
+    // any two x-overlapping buses at different heights, and every bus must
+    // stay strictly inside its row gap.
+    const data = parseGedcom(demoGed);
+    const { nodes, edges } = buildKinship(data, "I6");
+    const positioned = layout(nodes, edges);
+    const plan = familyBusPlan(positioned, edges);
+    expect(plan.buses.length).toBeGreaterThanOrEqual(3);
+    for (let i = 0; i < plan.buses.length; i++) {
+      for (let j = i + 1; j < plan.buses.length; j++) {
+        const a = plan.buses[i];
+        const b = plan.buses[j];
+        const overlapsX = a.busMinX < b.busMaxX && b.busMinX < a.busMaxX;
+        if (overlapsX) expect(a.busY).not.toBe(b.busY);
+      }
+    }
+    for (const bus of plan.buses) {
+      const childTopY = Math.min(...bus.drops.map((d) => d.toY));
+      expect(bus.busY).toBeGreaterThan(bus.stubY);
+      expect(bus.busY).toBeLessThan(childTopY);
+    }
+  });
+
   it("leaves childless couples unrouted", () => {
     const nodes = [mk("D", 0), mk("E", 0)];
     const edges: KinshipEdge[] = [{ from: "D", to: "E", kind: "spouse" }];

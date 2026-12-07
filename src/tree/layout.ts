@@ -656,6 +656,48 @@ export function familyBusPlan(
       ),
     );
   }
+  // Stagger bus heights within each row gap so neighbouring buses with
+  // close-by spans never read as one continuous line. Buses are grouped by
+  // their stub row, ordered by busMinX, and each greedily takes the first
+  // offset (0, then ±12, ±24, ±36) whose height does not overlap an
+  // already-placed bus at that height; an offset only applies while the
+  // bus stays strictly inside the row gap. Deterministic.
+  const BUS_OFFSETS = [0, -12, 12, -24, 24, -36, 36];
+  const bands = new Map<number, FamilyBusRoute[]>();
+  for (const bus of buses) {
+    const band = bands.get(bus.stubY) ?? [];
+    band.push(bus);
+    bands.set(bus.stubY, band);
+  }
+  for (const band of bands.values()) {
+    band.sort((a, b) => a.busMinX - b.busMinX);
+    const placed: { y: number; minX: number; maxX: number }[] = [];
+    for (const bus of band) {
+      const base = bus.busY;
+      const childTopY = Math.min(...bus.drops.map((d) => d.toY));
+      let offset = 0;
+      let fewest = Infinity;
+      for (const candidate of BUS_OFFSETS) {
+        const y = base + candidate;
+        // Keep the bus strictly inside the row gap.
+        if (y <= bus.stubY || y >= childTopY) continue;
+        const overlaps = placed.filter(
+          (p) =>
+            p.y === y && p.minX < bus.busMaxX && bus.busMinX < p.maxX,
+        ).length;
+        if (overlaps === 0) {
+          offset = candidate;
+          break;
+        }
+        if (overlaps < fewest) {
+          fewest = overlaps;
+          offset = candidate;
+        }
+      }
+      bus.busY = base + offset;
+      placed.push({ y: bus.busY, minX: bus.busMinX, maxX: bus.busMaxX });
+    }
+  }
   return { direct, buses };
 }
 
