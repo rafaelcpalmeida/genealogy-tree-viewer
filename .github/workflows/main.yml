@@ -245,5 +245,8 @@ jobs:
         with:
           # Default artifact name: deploy-pages only finds github-pages; a custom name was not registered.
           path: dist
+      # The artifact API can lag seconds behind a finished upload; deploy-pages found 0 artifacts right after a successful upload in run 47881640614.
+      - name: Wait for the artifact index
+        run: sleep 15
       - id: deployment
         uses: "actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346" # v5.0.1
