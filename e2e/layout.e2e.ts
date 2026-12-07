@@ -62,3 +62,27 @@ test("resize leaves the tree transform alone (the SVG scales with its container)
     7,
   );
 });
+test("tree diagram text is not selectable while the person panel stays selectable", async ({
+  page,
+}) => {
+  await uploadGedcom(page, FIXTURE);
+  await waitUntilGeocoded(page);
+  await page.locator("#person-search").fill("Karl");
+  await page
+    .locator("#search-results button")
+    .filter({ hasText: "Karl Müller" })
+    .click();
+  await expect(page.locator('#tree-container g[role="button"]')).toHaveCount(
+    7,
+  );
+
+  const selects = await page.evaluate(() => ({
+    svg: getComputedStyle(
+      document.querySelector("#tree-container svg")!,
+    ).userSelect,
+    panel: getComputedStyle(document.querySelector("#person-panel")!)
+      .userSelect,
+  }));
+  expect(selects.svg).toBe("none");
+  expect(selects.panel).toBe("auto");
+});

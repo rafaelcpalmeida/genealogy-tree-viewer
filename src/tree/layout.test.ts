@@ -13,6 +13,7 @@ import {
   familyBusPlan,
   familyGroups,
   layout,
+  pyramidLayout,
   type FamilyGroup,
   type PositionedNode,
 } from "./layout";
@@ -359,6 +360,123 @@ describe("re-centering regressions", () => {
   });
 });
 
+describe("pyramidLayout", () => {
+  // Full three-generation pedigree: root R, parents Fat/Mot, and all four
+  // grandparents. Pyramid rows must be 1, 2, 4, centred, root at the bottom.
+  function threeGenData(): GedcomData {
+    return makeData(
+      [
+        person("R", { familyAsChild: "F_R" }),
+        person("Fat", { familyAsChild: "F_P", familiesAsSpouse: ["F_P"] }),
+        person("Mot", { familyAsChild: "F_M", familiesAsSpouse: ["F_M"] }),
+        person("Pf", { familiesAsSpouse: ["F_P"] }),
+        person("Pm", { familiesAsSpouse: ["F_P"] }),
+        person("Mf", { familiesAsSpouse: ["F_M"] }),
+        person("Mm", { familiesAsSpouse: ["F_M"] }),
+      ],
+      [
+        family("F_R", { husbandId: "Fat", wifeId: "Mot", childIds: ["R"] }),
+        family("F_P", { husbandId: "Pf", wifeId: "Pm", childIds: ["Fat"] }),
+        family("F_M", { husbandId: "Mf", wifeId: "Mm", childIds: ["Mot"] }),
+      ],
+    );
+  }
+
+  it("gives rows of 1, 2, 4 with correct centring and slot order", () => {
+    const data = threeGenData();
+    const { nodes, edges } = buildKinship(data, "R");
+    const positioned = pyramidLayout(data, nodes, edges);
+    expect(positioned).toHaveLength(7);
+    const byId = new Map(positioned.map((p) => [p.node.id, p]));
+    // Root at the bottom row (y = 0), centred at x = 0.
+    expect(byId.get("R")!.y).toBe(0);
+    expect(byId.get("R")!.x).toBe(0);
+    // Parents one row above, two people centred on the root.
+    expect(byId.get("Fat")!.y).toBe(-ROW_H);
+    expect(byId.get("Mot")!.y).toBe(-ROW_H);
+    expect(byId.get("Fat")!.x).toBe(-COL_W / 2);
+    expect(byId.get("Mot")!.x).toBe(COL_W / 2);
+    // Grandparents two rows above: four people, slot order Pf, Pm, Mf, Mm,
+    // centred on the root's column.
+    expect(byId.get("Pf")!.y).toBe(-2 * ROW_H);
+    const gpXs = ["Pf", "Pm", "Mf", "Mm"].map((id) => byId.get(id)!.x);
+    expect(gpXs).toEqual([
+      -1.5 * COL_W,
+      -0.5 * COL_W,
+      0.5 * COL_W,
+      1.5 * COL_W,
+    ]);
+    // One row per generation, no overlaps.
+    assertNoOverlaps(positioned);
+  });
+
+  it("leaves a gap when a parent is missing", () => {
+    // R's FAMC lists only the husband: the mother is absent.
+    const data = makeData(
+      [
+        person("R", { familyAsChild: "F_R" }),
+        person("Fat", { familyAsChild: "F_P" }),
+        person("Pf", {}),
+        person("Pm", {}),
+      ],
+      [
+        family("F_R", { husbandId: "Fat", childIds: ["R"] }),
+        family("F_P", { husbandId: "Pf", wifeId: "Pm", childIds: ["Fat"] }),
+      ],
+    );
+    const { nodes, edges } = buildKinship(data, "R");
+    const positioned = pyramidLayout(data, nodes, edges);
+    const ids = positioned.map((p) => p.node.id).sort();
+    expect(ids).toEqual(["Fat", "Pf", "Pm", "R"]);
+    const byId = new Map(positioned.map((p) => [p.node.id, p]));
+    // The mother's slot is simply absent; the father's row centres the one
+    // present parent, and the grandparents keep their slot order above.
+    expect(byId.get("Fat")!.x).toBe(0);
+    expect(byId.get("Pf")!.x).toBe(-COL_W / 2);
+    expect(byId.get("Pm")!.x).toBe(COL_W / 2);
+    expect(byId.get("Pf")!.y).toBeLessThan(byId.get("Fat")!.y);
+  });
+
+  it("dedupes a pedigree collapse to the first slot", () => {
+    // Cousin parents F and M share the grandparent pair GP1/GP2: the second
+    // path to them must not duplicate the nodes.
+    const data = cousinParentsData();
+    const { nodes, edges } = buildKinship(data, "R");
+    const positioned = pyramidLayout(data, nodes, edges);
+    const ids = positioned.map((p) => p.node.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    // R, F, M, A1, A2 and the shared GP couple — seven, each once.
+    expect(ids.sort()).toEqual(["A1", "A2", "F", "GP1", "GP2", "M", "R"]);
+    const gpRow = positioned.filter((p) => p.node.generation === -3);
+    expect(gpRow).toHaveLength(2);
+  });
+
+  it("excludes descendants, spouses and relatives", () => {
+    const data = makeData(
+      [
+        person("R", {
+          familyAsChild: "F_R",
+          familiesAsSpouse: ["F_S"],
+        }),
+        person("S", { familiesAsSpouse: ["F_S"] }),
+        person("C", { familyAsChild: "F_S" }),
+        person("Fat", { familyAsChild: "F_P" }),
+      ],
+      [
+        family("F_R", { husbandId: "Fat", childIds: [] }),
+        family("F_S", { husbandId: "R", wifeId: "S", childIds: ["C"] }),
+        family("F_P", { childIds: ["Fat"] }),
+      ],
+    );
+    const { nodes, edges } = buildKinship(data, "R");
+    const positioned = pyramidLayout(data, nodes, edges);
+    const ids = positioned.map((p) => p.node.id).sort();
+    // Only the root and the one existing ancestor; spouse S, child C and
+    // the empty FAMC family's missing parents stay out.
+    expect(ids).toEqual(["Fat", "R"]);
+  });
+});
+
 describe("countEdgeCrossings", () => {
   // Two parent-child segments that form an X cross exactly once; a node
   // below its own parent does not. Positions are plain {x, y} rects.
@@ -593,5 +711,138 @@ describe("familyBusPlan", () => {
     const plan = familyBusPlan(positioned, edges);
     expect(plan.direct).toEqual([]);
     expect(plan.buses).toEqual([]);
+  });
+});
+
+// Side families: units with no blood-line member sit outwards, next to the
+// blood-line node (the anchor) they connect to.
+
+// Root R with sibling SB; SB's spouse SP; SP's parents SP1/SP2. The
+// in-law parents are the side unit: no blood-line role, connected to the
+// blood line over SP's spouse edge to SB.
+function sideFamilyData(): GedcomData {
+  return makeData(
+    [
+      person("R", { familyAsChild: "FAM_ROOT", familiesAsSpouse: ["FAM_R"] }),
+      person("S", { familiesAsSpouse: ["FAM_R"] }),
+      person("SB", { familyAsChild: "FAM_ROOT", familiesAsSpouse: ["FAM_SB"] }),
+      person("SP", { familyAsChild: "FAM_SP", familiesAsSpouse: ["FAM_SB"] }),
+      person("SP1", { familiesAsSpouse: ["FAM_SP"] }),
+      person("SP2", { familiesAsSpouse: ["FAM_SP"] }),
+      person("RP1", { familiesAsSpouse: ["FAM_ROOT"] }),
+      person("RP2", { familiesAsSpouse: ["FAM_ROOT"] }),
+    ],
+    [
+      family("FAM_ROOT", {
+        husbandId: "RP1",
+        wifeId: "RP2",
+        childIds: ["R", "SB"],
+      }),
+      family("FAM_R", { husbandId: "R", wifeId: "S" }),
+      family("FAM_SB", { husbandId: "SB", wifeId: "SP" }),
+      family("FAM_SP", { husbandId: "SP1", wifeId: "SP2" }),
+    ],
+  );
+}
+
+describe("side family placement", () => {
+  it("places the in-law parents' unit right of the sibling anchor", () => {
+    const { nodes, edges } = buildKinship(sideFamilyData(), "R");
+    const positioned = layout(nodes, edges);
+    assertNoOverlaps(positioned);
+    // Deterministic for the same input.
+    expect(positioned).toEqual(layout(nodes, edges));
+    const byId = new Map(positioned.map((p) => [p.node.id, p]));
+    const sb = byId.get("SB")!;
+    const root = byId.get("R")!;
+    // The sibling sits right of the root, so its in-law family goes further
+    // right: the side unit starts right of the sibling itself.
+    expect(sb.x).toBeGreaterThan(root.x);
+    expect(byId.get("SP1")!.x).toBeGreaterThan(sb.x);
+    expect(byId.get("SP2")!.x).toBeGreaterThan(sb.x);
+  });
+
+  it("places the side unit left when the anchor is left of the root", () => {
+    // Hand-built: SB's parents BP1/BP2 pack first, so SB (and its spouse SP)
+    // end up left of R; SP's parents F1/F2 are the side unit anchored at SB.
+    const mk = (
+      id: string,
+      generation: number,
+      role: KinshipNode["role"],
+    ): KinshipNode => ({ id, person: person(id), generation, role });
+    const nodes = [
+      mk("SB", 0, "sibling"),
+      mk("SP", 0, "spouse"),
+      mk("R", 0, "root"),
+      mk("BP1", -1, "relative"),
+      mk("BP2", -1, "relative"),
+      mk("AP1", -1, "ancestor"),
+      mk("AP2", -1, "ancestor"),
+      mk("F1", -1, "relative"),
+      mk("F2", -1, "relative"),
+    ];
+    const edges: KinshipEdge[] = [
+      { from: "SB", to: "SP", kind: "spouse" },
+      { from: "SB", to: "BP1", kind: "parent" },
+      { from: "SB", to: "BP2", kind: "parent" },
+      { from: "BP1", to: "BP2", kind: "spouse" },
+      { from: "R", to: "AP1", kind: "parent" },
+      { from: "R", to: "AP2", kind: "parent" },
+      { from: "AP1", to: "AP2", kind: "spouse" },
+      { from: "SP", to: "F1", kind: "parent" },
+      { from: "SP", to: "F2", kind: "parent" },
+      { from: "F1", to: "F2", kind: "spouse" },
+    ];
+    const positioned = layout(nodes, edges);
+    assertNoOverlaps(positioned);
+    expect(positioned).toEqual(layout(nodes, edges));
+    const byId = new Map(positioned.map((p) => [p.node.id, p]));
+    const sb = byId.get("SB")!;
+    const root = byId.get("R")!;
+    // The sibling sits left of the root, so the side unit goes further left.
+    expect(sb.x).toBeLessThan(root.x);
+    expect(byId.get("F1")!.x).toBeLessThan(sb.x);
+    expect(byId.get("F2")!.x).toBeLessThan(sb.x);
+  });
+
+  it("stacks two side units on the same side outwards without overlap", () => {
+    // SB (blood) married twice: SP and SG. Both spouses' parents units are
+    // side units anchored at SB, so they must stack outward, not overlap.
+    const mk = (
+      id: string,
+      generation: number,
+      role: KinshipNode["role"],
+    ): KinshipNode => ({ id, person: person(id), generation, role });
+    const nodes = [
+      mk("R", 0, "root"),
+      mk("SB", 0, "sibling"),
+      mk("SP", 0, "spouse"),
+      mk("SG", 0, "spouse"),
+      mk("F1", -1, "relative"),
+      mk("F2", -1, "relative"),
+      mk("G1", -1, "relative"),
+      mk("G2", -1, "relative"),
+    ];
+    const edges: KinshipEdge[] = [
+      { from: "SB", to: "SP", kind: "spouse" },
+      { from: "SB", to: "SG", kind: "spouse" },
+      { from: "SP", to: "F1", kind: "parent" },
+      { from: "SP", to: "F2", kind: "parent" },
+      { from: "F1", to: "F2", kind: "spouse" },
+      { from: "SG", to: "G1", kind: "parent" },
+      { from: "SG", to: "G2", kind: "parent" },
+      { from: "G1", to: "G2", kind: "spouse" },
+    ];
+    const positioned = layout(nodes, edges);
+    assertNoOverlaps(positioned);
+    expect(positioned).toEqual(layout(nodes, edges));
+    const byId = new Map(positioned.map((p) => [p.node.id, p]));
+    const sb = byId.get("SB")!;
+    const fLeft = Math.min(byId.get("F1")!.x, byId.get("F2")!.x);
+    const gLeft = Math.min(byId.get("G1")!.x, byId.get("G2")!.x);
+    // Both side units sit right of their anchor and clear of each other.
+    expect(fLeft).toBeGreaterThan(sb.x);
+    expect(gLeft).toBeGreaterThan(sb.x);
+    expect(Math.abs(fLeft - gLeft)).toBeGreaterThanOrEqual(NODE_W + GAP_X);
   });
 });

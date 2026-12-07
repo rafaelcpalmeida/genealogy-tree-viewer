@@ -411,6 +411,19 @@ li[data-status="warn"] .badge {
   min-width: 0;
 }
 
+/* Diagram/Pyramid toggle above the tree. */
+.tree-modes {
+  display: inline-flex;
+  gap: var(--space-2);
+}
+
+.tree-modes button[aria-pressed="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+  font-weight: 600;
+}
+
 /* Zoom controls above the diagram; the container takes the remaining space. */
 .tree-controls {
   display: flex;
@@ -485,6 +498,14 @@ li[data-status="warn"] .badge {
   background: var(--surface);
   box-shadow: var(--shadow);
   overflow: hidden;
+}
+
+/* Dragging to pan must not select the card text; the person panel (outside
+   this subtree) stays selectable. */
+#tree-container,
+#tree-container svg {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 /* Tree node cards: subtle shadow (focus ring stays the SVG stroke). */
@@ -575,7 +596,8 @@ li[data-status="warn"] .badge {
   /* Comfortable tap targets. */
   .file-button,
   .tabs button,
-  .tree-controls button {
+  .tree-controls button,
+  .tree-modes button {
     min-height: 40px;
   }
 
