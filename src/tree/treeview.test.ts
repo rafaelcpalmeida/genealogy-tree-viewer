@@ -177,15 +177,15 @@ describe("fitTransform", () => {
     expect(t.y).toBe((600 - 76) / 2);
   });
 
-  it("fits the hull rects when they extend beyond the nodes", () => {
-    // A hull wider than the node rects forces a smaller fit scale, and the
-    // hull (padding included) ends up centered in the viewport.
-    const hull = { x: -16, y: -16, width: 800, height: 108 };
-    const t = fitTransform([hull], 800, 600);
+  it("fits a rect that extends beyond the nodes", () => {
+    // A rect wider than the node rects forces a smaller fit scale, and the
+    // rect ends up centered in the viewport.
+    const wide = { x: -16, y: -16, width: 800, height: 108 };
+    const t = fitTransform([wide], 800, 600);
     // (800 - 2 * GAP_X) / 800 with GAP_X = 24.
     expect(t.scale).toBe(752 / 800);
-    expect(t.x + (hull.x + hull.width / 2) * t.scale).toBeCloseTo(400, 9);
-    expect(t.y + (hull.y + hull.height / 2) * t.scale).toBeCloseTo(300, 9);
+    expect(t.x + (wide.x + wide.width / 2) * t.scale).toBeCloseTo(400, 9);
+    expect(t.y + (wide.y + wide.height / 2) * t.scale).toBeCloseTo(300, 9);
   });
 
   it("returns the identity transform for no rects", () => {

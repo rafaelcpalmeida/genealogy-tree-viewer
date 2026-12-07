@@ -1,5 +1,5 @@
 import type { GedcomData } from "../gedcom";
-import type { KinshipEdge, KinshipNode, KinshipRole } from "./kinship";
+import type { KinshipEdge, KinshipNode } from "./kinship";
 
 export const NODE_W = 200;
 export const NODE_H = 76;
@@ -7,21 +7,6 @@ export const GAP_X = 24;
 export const GAP_Y = 80;
 export const COL_W = NODE_W + GAP_X;
 export const ROW_H = NODE_H + GAP_Y;
-
-/** Roles that keep a unit in the blood line; the rest may be placed outwards. */
-const BLOOD_ROLES = new Set<KinshipRole>([
-  "root",
-  "ancestor",
-  "sibling",
-  "descendant",
-]);
-
-/**
- * Outward distance from the anchor's centre to a side unit's centre: one node
- * width plus two columns, so the unit always clears the root's own family
- * block (root plus one spouse column each side).
- */
-const SIDE_OFFSET = NODE_W + 2 * COL_W;
 
 export interface PositionedNode {
   node: KinshipNode;
@@ -31,26 +16,15 @@ export interface PositionedNode {
   y: number;
 }
 
-/** A placed family group: the spouse unit's nodes and their hull rect. */
-export interface FamilyGroup {
-  ids: string[];
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 interface Kinship {
   byId: Map<string, KinshipNode>;
   parentsOf: Map<string, string[]>;
-  childrenOf: Map<string, string[]>;
   partnersOf: Map<string, string[]>;
 }
 
 function buildKinshipMaps(nodes: KinshipNode[], edges: KinshipEdge[]): Kinship {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const parentsOf = new Map<string, string[]>();
-  const childrenOf = new Map<string, string[]>();
   const partnersOf = new Map<string, string[]>();
   for (const e of edges) {
     if (!byId.has(e.from) || !byId.has(e.to)) continue;
@@ -59,9 +33,6 @@ function buildKinshipMaps(nodes: KinshipNode[], edges: KinshipEdge[]): Kinship {
       const list = parentsOf.get(e.from) ?? [];
       list.push(e.to);
       parentsOf.set(e.from, list);
-      const kids = childrenOf.get(e.to) ?? [];
-      kids.push(e.from);
-      childrenOf.set(e.to, kids);
     } else {
       const a = partnersOf.get(e.from) ?? [];
       a.push(e.to);
@@ -71,7 +42,7 @@ function buildKinshipMaps(nodes: KinshipNode[], edges: KinshipEdge[]): Kinship {
       partnersOf.set(e.to, b);
     }
   }
-  return { byId, parentsOf, childrenOf, partnersOf };
+  return { byId, parentsOf, partnersOf };
 }
 
 /**
@@ -250,11 +221,6 @@ export function layout(
     resolveOverlaps(unitsByGen.get(gen)!, xs);
   }
 
-  // Side families last: units with no blood-line member move outwards, next
-  // to the blood-line node they connect to. Hulls and fit bounds derive from
-  // the positioned nodes, so they follow automatically.
-  placeSideUnits(nodes, kin, unitsByGen, xs);
-
   return nodes.map((n) => ({
     node: n,
     x: xs.get(n.id) ?? 0,
@@ -367,184 +333,35 @@ export function pyramidLayout(
 }
 
 /**
- * Side families: a unit with no blood-line member (in-law families) is moved
- * outwards, centred SIDE_OFFSET from the anchor's centre — right when the
- * anchor is at or right of the root's centre, left otherwise. The anchor is
- * the blood-line node the unit reaches over a spouse edge, or the blood-line
- * spouse of a member's child (the in-law-parents case). Side units never move
- * blood-line units; overlapping side units stack further outwards. Pure and
- * deterministic.
+ * Two-block family view for pyramid mode: the ahnentafel ancestor rows from
+ * pyramidLayout (the root excluded) sit on top; the root plus every
+ * non-ancestor member forms a bottom block laid out by `layout` and shifted
+ * one row below the deepest ancestor row. Cross-block parent edges stay in
+ * `edges` for the bus routing. Pure and deterministic.
  */
-function placeSideUnits(
+export function pyramidFamilyLayout(
+  data: GedcomData,
   nodes: KinshipNode[],
-  kin: Kinship,
-  unitsByGen: Map<number, KinshipNode[][]>,
-  xs: Map<string, number>,
-): void {
-  const root = nodes.find((n) => n.role === "root");
-  if (!root) return;
-  const { byId, partnersOf, childrenOf } = kin;
-  const rootCenter = (xs.get(root.id) ?? 0) + NODE_W / 2;
-
-  const unitWidth = (unit: KinshipNode[]) =>
-    unit.length * NODE_W + (unit.length - 1) * GAP_X;
-  const unitLeft = (unit: KinshipNode[]) =>
-    Math.min(...unit.map((n) => xs.get(n.id) ?? 0));
-
-  interface SideUnit {
-    unit: KinshipNode[];
-    gen: number;
-    dir: 1 | -1;
-    desiredLeft: number;
-  }
-  const sideUnits: SideUnit[] = [];
-  const sideSet = new Set<KinshipNode[]>();
-  for (const [gen, units] of unitsByGen) {
-    for (const unit of units) {
-      if (unit.some((n) => BLOOD_ROLES.has(n.role))) continue;
-      // Anchor: a blood-line spouse of a member, else the blood-line spouse
-      // of a member's child.
-      let anchor: KinshipNode | undefined;
-      for (const m of unit) {
-        for (const pid of partnersOf.get(m.id) ?? []) {
-          const p = byId.get(pid);
-          if (p && BLOOD_ROLES.has(p.role)) {
-            anchor = p;
-            break;
-          }
-        }
-        if (anchor) break;
-        for (const childId of childrenOf.get(m.id) ?? []) {
-          for (const sid of partnersOf.get(childId) ?? []) {
-            const s = byId.get(sid);
-            if (s && BLOOD_ROLES.has(s.role)) {
-              anchor = s;
-              break;
-            }
-          }
-          if (anchor) break;
-        }
-        if (anchor) break;
-      }
-      if (!anchor) continue;
-      sideSet.add(unit);
-      const anchorCenter = (xs.get(anchor.id) ?? 0) + NODE_W / 2;
-      const dir: 1 | -1 = anchorCenter >= rootCenter ? 1 : -1;
-      const desiredCenter = anchorCenter + dir * SIDE_OFFSET;
-      sideUnits.push({
-        unit,
-        gen,
-        dir,
-        desiredLeft: desiredCenter - unitWidth(unit) / 2,
-      });
-    }
-  }
-  if (sideUnits.length === 0) return;
-
-  // Immovable obstacles: blood-line unit spans per generation.
-  const obstacles = new Map<number, [number, number][]>();
-  for (const [gen, units] of unitsByGen) {
-    obstacles.set(
-      gen,
-      units
-        .filter((u) => !sideSet.has(u))
-        .map((u): [number, number] => {
-          const left = unitLeft(u);
-          return [left, left + unitWidth(u)];
-        }),
-    );
-  }
-
-  // Place in desired-x order (ties keep generation/unit order); push each
-  // unit outwards until it clears every span already in its row.
-  sideUnits.sort((a, b) => a.desiredLeft - b.desiredLeft);
-  for (const { unit, gen, dir, desiredLeft } of sideUnits) {
-    const width = unitWidth(unit);
-    let left = desiredLeft;
-    let moved = true;
-    while (moved) {
-      moved = false;
-      for (const [lo, hi] of obstacles.get(gen) ?? []) {
-        if (left < hi + GAP_X && lo < left + width + GAP_X) {
-          left =
-            dir === 1
-              ? Math.max(left, hi + GAP_X)
-              : Math.min(left, lo - GAP_X - width);
-          moved = true;
-        }
-      }
-    }
-    const delta = left - unitLeft(unit);
-    if (delta !== 0) {
-      for (const n of unit) xs.set(n.id, (xs.get(n.id) ?? 0) + delta);
-    }
-    // gen comes from unitsByGen, so the obstacle list always exists.
-    obstacles.get(gen)!.push([left, left + width]);
-  }
-}
-
-/**
- * Side families: a unit with no blood-line member (in-law families) is moved}
-
-/**
- * Family-group hulls: one soft rectangle per spouse unit, covering the unit's
- * nodes alone — children stay outside, so a person who is a child in one family
- * and a spouse in another never sits inside two overlapping hulls. Pure and
- * deterministic.
- */
-export function familyGroups(
-  positioned: PositionedNode[],
   edges: KinshipEdge[],
-): FamilyGroup[] {
-  const nodes = positioned.map((p) => p.node);
-  const kin = buildKinshipMaps(nodes, edges);
-  const posOf = new Map(positioned.map((p) => [p.node.id, p]));
-
-  const rows = new Map<number, KinshipNode[]>();
-  for (const n of nodes) {
-    const list = rows.get(n.generation) ?? [];
-    list.push(n);
-    rows.set(n.generation, list);
-  }
-
-  const PAD = 10;
-  const groups: FamilyGroup[] = [];
-  // Units across generations, in generation then row order.
-  const generations = [...rows.keys()].sort((a, b) => a - b);
-  for (const gen of generations) {
-    const units = buildUnits(rows.get(gen)!, kin);
-    const children = assignChildren(units, kin.parentsOf, kin.byId);
-    units.forEach((unit, i) => {
-      // A lone node with no children is not a family group: hulls wrap only
-      // spouse units, so it stands alone as a bare node.
-      if (unit.length === 1 && children[i].length === 0) return;
-      const ids = unit.map((n) => n.id);
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (const id of ids) {
-        const p = posOf.get(id);
-        if (!p) continue;
-        minX = Math.min(minX, p.x);
-        minY = Math.min(minY, p.y);
-        maxX = Math.max(maxX, p.x + NODE_W);
-        maxY = Math.max(maxY, p.y + NODE_H);
-      }
-      if (minX === Infinity) return;
-      groups.push({
-        ids,
-        x: minX - PAD,
-        y: minY - PAD,
-        width: maxX - minX + 2 * PAD,
-        height: maxY - minY + 2 * PAD,
-      });
-    });
-  }
-  return groups;
+): PositionedNode[] {
+  const ancestors = pyramidLayout(data, nodes, edges).filter(
+    (p) => p.node.role === "ancestor",
+  );
+  const block = layout(
+    nodes.filter((n) => n.role !== "ancestor"),
+    edges,
+  );
+  if (ancestors.length === 0) return block;
+  const deepest = Math.max(...ancestors.map((p) => p.y));
+  const shift = deepest + ROW_H - Math.min(...block.map((p) => p.y));
+  return [
+    ...ancestors,
+    ...block.map((p) => ({ ...p, y: p.y + shift })),
+  ];
 }
 
-/** One family's bus routing: a stub from the parents' midpoint down to a
+/**
+ * One family's bus routing: a stub from the parents' midpoint down to a
  *  horizontal bus, with vertical drops to each routed child. Pure geometry. */
 export interface FamilyBusRoute {
   /** x of the vertical stub from the parents' midpoint. */
@@ -656,47 +473,41 @@ export function familyBusPlan(
       ),
     );
   }
-  // Stagger bus heights within each row gap so neighbouring buses with
-  // close-by spans never read as one continuous line. Buses are grouped by
-  // their stub row, ordered by busMinX, and each greedily takes the first
-  // offset (0, then ±12, ±24, ±36) whose height does not overlap an
-  // already-placed bus at that height; an offset only applies while the
-  // bus stays strictly inside the row gap. Deterministic.
+  // Stagger bus heights so neighbouring buses with close-by spans never
+  // read as one continuous line. Buses are ordered by busMinX and each
+  // greedily takes the first offset (0, then ±12, ±24, ±36) whose height
+  // does not overlap an already-placed bus at that height; an offset only
+  // applies while the bus stays strictly inside its row gap. The comparison
+  // is global, not per stub row: buses from different row gaps can land on
+  // the same height with overlapping spans (the pyramid's two blocks), and
+  // they must stagger there too. Deterministic.
   const BUS_OFFSETS = [0, -12, 12, -24, 24, -36, 36];
-  const bands = new Map<number, FamilyBusRoute[]>();
-  for (const bus of buses) {
-    const band = bands.get(bus.stubY) ?? [];
-    band.push(bus);
-    bands.set(bus.stubY, band);
-  }
-  for (const band of bands.values()) {
-    band.sort((a, b) => a.busMinX - b.busMinX);
-    const placed: { y: number; minX: number; maxX: number }[] = [];
-    for (const bus of band) {
-      const base = bus.busY;
-      const childTopY = Math.min(...bus.drops.map((d) => d.toY));
-      let offset = 0;
-      let fewest = Infinity;
-      for (const candidate of BUS_OFFSETS) {
-        const y = base + candidate;
-        // Keep the bus strictly inside the row gap.
-        if (y <= bus.stubY || y >= childTopY) continue;
-        const overlaps = placed.filter(
-          (p) =>
-            p.y === y && p.minX < bus.busMaxX && bus.busMinX < p.maxX,
-        ).length;
-        if (overlaps === 0) {
-          offset = candidate;
-          break;
-        }
-        if (overlaps < fewest) {
-          fewest = overlaps;
-          offset = candidate;
-        }
+  const ordered = [...buses].sort((a, b) => a.busMinX - b.busMinX);
+  const placed: { y: number; minX: number; maxX: number }[] = [];
+  for (const bus of ordered) {
+    const base = bus.busY;
+    const childTopY = Math.min(...bus.drops.map((d) => d.toY));
+    let offset = 0;
+    let fewest = Infinity;
+    for (const candidate of BUS_OFFSETS) {
+      const y = base + candidate;
+      // Keep the bus strictly inside the row gap.
+      if (y <= bus.stubY || y >= childTopY) continue;
+      const overlaps = placed.filter(
+        (p) =>
+          p.y === y && p.minX < bus.busMaxX && bus.busMinX < p.maxX,
+      ).length;
+      if (overlaps === 0) {
+        offset = candidate;
+        break;
       }
-      bus.busY = base + offset;
-      placed.push({ y: bus.busY, minX: bus.busMinX, maxX: bus.busMaxX });
+      if (overlaps < fewest) {
+        fewest = overlaps;
+        offset = candidate;
+      }
     }
+    bus.busY = base + offset;
+    placed.push({ y: bus.busY, minX: bus.busMinX, maxX: bus.busMaxX });
   }
   return { direct, buses };
 }

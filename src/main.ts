@@ -180,7 +180,13 @@ function drawTree(personId: string): void {
   currentRootId = personId;
   renderTree(
     treeEl,
-    buildKinship(gedcom, personId),
+    // Diagram mode draws the clean blood-line spine; pyramid mode keeps the
+    // whole connected family.
+    buildKinship(
+      gedcom,
+      personId,
+      treeMode === "diagram" ? "spine" : "family",
+    ),
     (id) => renderPersonPanel(id),
     (id) => drawTree(id), // Focus here / double-click re-roots the diagram.
     gedcom,

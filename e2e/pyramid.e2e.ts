@@ -1,6 +1,6 @@
 import { expect, test, waitUntilGeocoded } from "./support";
 
-test("pyramid toggle shows ancestors only and back restores the diagram", async ({
+test("pyramid toggle shows the whole family in two blocks and back restores the spine", async ({
   page,
 }) => {
   await page.goto("/");
@@ -24,13 +24,15 @@ test("pyramid toggle shows ancestors only and back restores the diagram", async 
     "false",
   );
   const cards = page.locator('#tree-container g[role="button"]');
-  const diagramCount = await cards.count();
-  expect(diagramCount).toBeGreaterThan(7);
+  // Diagram mode is the clean blood-line spine: I36, his parents I33/I34,
+  // his grandparents I9/I5 and the shared great-grandparents I1/I2, plus
+  // his sister I35. The cousin branches stay out.
+  await expect(cards).toHaveCount(8);
 
-  // Switch to Pyramid: only the root and its ancestors are drawn. I36's
-  // pyramid is 7 people: I36; parents I33/I34; paternal grandparents I9/I5
-  // (I34 and I9 have no parents in the demo, so those slots stay empty);
-  // and I5's parents I1/I2.
+  // Switch to Pyramid: the whole connected family in two blocks — the
+  // ahnentafel ancestor rows above, and the root plus every non-ancestor
+  // member below. I36's family component is 22 people, including his
+  // cousin Grete Berger (I17) reached through his father's line.
   await page.locator("#tree-mode-pyramid").click();
   await expect(page.locator("#tree-mode-pyramid")).toHaveAttribute(
     "aria-pressed",
@@ -40,27 +42,48 @@ test("pyramid toggle shows ancestors only and back restores the diagram", async 
     "aria-pressed",
     "false",
   );
-  await expect(cards).toHaveCount(7);
-  // Known ancestor cards are present.
+  await expect(cards).toHaveCount(22);
   await expect(
-    cards.filter({ hasText: "Klara Schneider" }),
+    cards.filter({ hasText: "Grete Berger" }),
   ).toHaveCount(1);
-  await expect(
-    cards.filter({ hasText: "Elisabeth Berger" }),
-  ).toHaveCount(1);
-  // No spouse links or family hulls in pyramid mode.
-  await expect(page.locator("#tree-container [data-family-hull]")).toHaveCount(0);
-  await expect(
-    page.locator('#tree-container line[stroke-dasharray="6 4"]'),
-  ).toHaveCount(0);
-
-  // Switch back to Diagram: the whole-family diagram is restored, including
-  // his sister Klara Weber (I35, b. 1938), who is not an ancestor. The demo
-  // has two Klara Webers, so match on her birth years.
-  await page.locator("#tree-mode-diagram").click();
-  await expect(cards).toHaveCount(diagramCount);
+  // His sister Klara Weber (I35, b. 1938); the demo has two Klara Webers,
+  // so match on her birth years.
   await expect(
     cards.filter({ hasText: "1938–2022" }),
+  ).toHaveCount(1);
+  // The family view draws spouse links; hulls are gone everywhere.
+  await expect(
+    page.locator('#tree-container line[stroke-dasharray="6 4"]'),
+  ).not.toHaveCount(0);
+  await expect(page.locator("#tree-container [data-family-hull]")).toHaveCount(0);
+
+  // Switch back to Diagram: the spine is restored.
+  await page.locator("#tree-mode-diagram").click();
+  await expect(cards).toHaveCount(8);
+});
+
+test("the spine diagram drops in-laws the pyramid keeps", async ({ page }) => {
+  await page.goto("/");
+  await waitUntilGeocoded(page);
+
+  // Open the demo tree at Klara Weber (I27, b. 1935). The demo has two Klara
+  // Webers and the search lists them in id order, so I27 is the first.
+  await page.locator("#person-search").fill("Klara Weber");
+  await page.locator("#search-results button").first().click();
+  await expect(page.locator("#tree-panel")).toBeVisible();
+  const cards = page.locator('#tree-container g[role="button"]');
+
+  // The spine at I27: 11 blood-line cards. Klara Schneider (I34) is the
+  // wife of I27's father's brother — a collateral in-law — so the spine
+  // diagram must not show her.
+  await expect(cards).toHaveCount(11);
+  await expect(cards.filter({ hasText: "Klara Schneider" })).toHaveCount(0);
+
+  // The pyramid keeps the whole connected family, in-laws included.
+  await page.locator("#tree-mode-pyramid").click();
+  await expect(cards).toHaveCount(22);
+  await expect(
+    cards.filter({ hasText: "Klara Schneider" }),
   ).toHaveCount(1);
 });
 
@@ -75,10 +98,10 @@ test("re-rooting keeps the chosen pyramid mode", async ({ page }) => {
     .nth(1)
     .click();
   await page.locator("#tree-mode-pyramid").click();
-  await expect(page.locator('#tree-container g[role="button"]')).toHaveCount(7);
+  await expect(page.locator('#tree-container g[role="button"]')).toHaveCount(22);
 
   // Re-root on his father Otto Weber (I33) via the person panel's Parents
-  // link; the pyramid mode must survive.
+  // link; the pyramid mode must survive. I33's connected family is also 22.
   await page
     .locator("#person-panel ul button")
     .filter({ hasText: "Otto Weber" })
@@ -88,7 +111,5 @@ test("re-rooting keeps the chosen pyramid mode", async ({ page }) => {
     "aria-pressed",
     "true",
   );
-  // I33's pyramid: I33; parents I9/I5; I5's parents I1/I2 (I9 has no
-  // parents in the demo) = 5.
-  await expect(page.locator('#tree-container g[role="button"]')).toHaveCount(5);
+  await expect(page.locator('#tree-container g[role="button"]')).toHaveCount(22);
 });

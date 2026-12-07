@@ -5,9 +5,8 @@ import {
   NODE_H,
   NODE_W,
   familyBusPlan,
-  familyGroups,
   layout,
-  pyramidLayout,
+  pyramidFamilyLayout,
 } from "./layout";
 
 export interface Transform {
@@ -190,14 +189,16 @@ export function nextInstructionsId(): string {
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-// Node card fills/strokes per role. Light tints keep the dark text at WCAG AA.
+// Node card fills/strokes per role: the root keeps its green tint; every
+// other role shares one neutral card. Light tints keep the dark text at
+// WCAG AA.
 const ROLE_STYLE: Record<KinshipRole, { fill: string; stroke: string }> = {
   root: { fill: "#dcebdd", stroke: "#4a7c59" },
-  ancestor: { fill: "#f3efe5", stroke: "#c4bcab" },
-  sibling: { fill: "#f3efe5", stroke: "#c4bcab" },
-  relative: { fill: "#f3efe5", stroke: "#c4bcab" },
-  spouse: { fill: "#f2e7ef", stroke: "#c9a2bd" },
-  descendant: { fill: "#eceeea", stroke: "#b9bdb4" },
+  ancestor: { fill: "#f7f5f0", stroke: "#e2dccf" },
+  sibling: { fill: "#f7f5f0", stroke: "#e2dccf" },
+  relative: { fill: "#f7f5f0", stroke: "#e2dccf" },
+  spouse: { fill: "#f7f5f0", stroke: "#e2dccf" },
+  descendant: { fill: "#f7f5f0", stroke: "#e2dccf" },
 };
 
 function el<K extends keyof SVGElementTagNameMap>(
@@ -230,9 +231,9 @@ export type TreeMode = "diagram" | "pyramid";
  * Click a node → onSelect(id); double-click → onFocus(id).
  * Opens centred on the root node at scale 1, so large diagrams stay readable;
  * the "0" key still fits everything.
- * In "pyramid" mode only the root and its ancestors are drawn (ahnentafel
- * rows, parent edges only, no hulls or spouse links); `data` is required
- * there for FAMC parent order.
+ * In "pyramid" mode the family-scope diagram is drawn as two blocks:
+ * ahnentafel ancestor rows above, and the root plus every non-ancestor below
+ * them; `data` is required there for FAMC parent order.
  */
 export function renderTree(
   container: HTMLElement,
@@ -245,16 +246,8 @@ export function renderTree(
   container.textContent = "";
   const positioned =
     mode === "pyramid" && data
-      ? pyramidLayout(data, diagram.nodes, diagram.edges)
+      ? pyramidFamilyLayout(data, diagram.nodes, diagram.edges)
       : layout(diagram.nodes, diagram.edges);
-  const positionedIds = new Set(positioned.map((p) => p.node.id));
-  // Pyramid mode draws parent edges between pyramid nodes only.
-  const drawEdges =
-    mode === "pyramid"
-      ? diagram.edges.filter(
-          (e) => e.kind === "parent" && positionedIds.has(e.from) && positionedIds.has(e.to),
-        )
-      : diagram.edges;
   const byId = new Map(positioned.map((p) => [p.node.id, p]));
   // People with a partner in the diagram get a mauve inset outline, so
   // spouse status stays visible without changing role fills.
@@ -294,20 +287,13 @@ export function renderTree(
   svg.setAttribute("aria-describedby", instructionsId);
   container.append(instructions, svg);
 
-  // Family-group hulls: computed once, drawn behind the nodes and used for
-  // the fit bounds, so hull padding never clips at the container edges.
-  // The pyramid has no spouse units, hence no hulls.
-  const hulls =
-    mode === "pyramid" ? [] : familyGroups(positioned, diagram.edges);
-  const fitRects =
-    hulls.length > 0
-      ? hulls
-      : positioned.map((p) => ({
-          x: p.x,
-          y: p.y,
-          width: NODE_W,
-          height: NODE_H,
-        }));
+  // Fit bounds come from the node rects.
+  const fitRects = positioned.map((p) => ({
+    x: p.x,
+    y: p.y,
+    width: NODE_W,
+    height: NODE_H,
+  }));
   // Readable start view: centre the root node in the container at scale 1
   // instead of shrinking the whole diagram to fit. The "0" key still fits.
   const rootNode = positioned.find((p) => p.node.role === "root");
@@ -329,30 +315,12 @@ export function renderTree(
   }
   applyTransform();
 
-  // Family-group hulls first: soft rounded rectangles behind each spouse
-  // unit and its children, tinted apart from the node fills.
-  for (const group of hulls) {
-    viewport.append(
-      el("rect", {
-        x: String(group.x),
-        y: String(group.y),
-        width: String(group.width),
-        height: String(group.height),
-        rx: "18",
-        fill: "#e8f0f7",
-        stroke: "#c3d5e4",
-        "stroke-width": "1",
-        "data-family-hull": "true",
-      }),
-    );
-  }
-
   // Parent-child lines next, so nodes draw on top. Routed through family
   // bus lines (one stub + horizontal bus + drops per family) so parallel
   // children never produce crossing diagonals.
   const EDGE_STROKE = "#c8bfae";
   const EDGE_WIDTH = "1.5";
-  const busPlan = familyBusPlan(positioned, drawEdges);
+  const busPlan = familyBusPlan(positioned, diagram.edges);
   for (const d of busPlan.direct) {
     viewport.append(
       el("line", {
@@ -403,9 +371,8 @@ export function renderTree(
       }),
     );
   }
-  // Spouse links: distinct dashed style between the two nodes. Pyramid
-  // mode has no spouses, so it skips them.
-  for (const edge of mode === "pyramid" ? [] : diagram.edges) {
+  // Spouse links: distinct dashed style between the two nodes.
+  for (const edge of diagram.edges) {
     if (edge.kind !== "spouse") continue;
     const from = byId.get(edge.from);
     const to = byId.get(edge.to);
@@ -649,12 +616,10 @@ export function renderTree(
       rect.setAttribute("stroke", "#155ee0");
       rect.setAttribute("stroke-width", "3");
       setRoving(p.node.id);
-      // Pan-to-focus: keep the focused node's family hull (or the node
-      // itself when it has no hull) fully visible, hull padding included.
-      const hull = hulls.find((h) => h.ids.includes(p.node.id));
+      // Pan-to-focus: keep the focused node fully visible.
       transform = panToFitRect(
         transform,
-        hull ?? { x: p.x, y: p.y, width: NODE_W, height: NODE_H },
+        { x: p.x, y: p.y, width: NODE_W, height: NODE_H },
         svg.clientWidth || 800,
         svg.clientHeight || 600,
       );
@@ -706,9 +671,7 @@ export function renderTree(
 }
 
 /**
- * Center the given world rects in the container at a scale that fits
- * (max 1). Callers pass the hull rects when hulls exist — their padding
- * would otherwise clip at the container edges — else the node rects.
+ * Center the given world rects in the container at a scale that fits (max 1).
  */
 export function fitTransform(
   rects: Rect[],

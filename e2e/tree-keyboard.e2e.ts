@@ -63,23 +63,3 @@ test("tree keyboard navigation: roving tabindex, focus pan, Enter select", async
   await expect(pressed).toHaveCount(1);
   expect(await pressed.getAttribute("aria-label")).toContain("Lisa Weber");
 });
-
-test("family-group hulls render in the tree SVG", async ({ page }) => {
-  await uploadGedcom(page, FIXTURE);
-  // The startup demo may still be geocoding; wait for the fixture's pass.
-  await waitUntilGeocoded(page);
-  await page.locator("#person-search").fill("Karl");
-  await page
-    .locator("#search-results button")
-    .filter({ hasText: "Karl Müller" })
-    .click();
-  await expect(
-    page.locator('#tree-container g[role="button"]'),
-  ).toHaveCount(7);
-  // Karl's kinship has two family groups: the Johann+Maria couple (Karl is
-  // their child) and the Karl+Lisa couple (Hans is their child). The lone
-  // siblings Emma and Otto get no hull.
-  await expect(
-    page.locator('#tree-container rect[data-family-hull="true"]'),
-  ).toHaveCount(2);
-});

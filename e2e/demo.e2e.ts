@@ -31,11 +31,11 @@ test("the demo tree loads without a file: notice, markers, search and tree", asy
   ).toBeVisible();
 
   // The Tree tab starts disabled; picking a person from the toolbar search
-  // enables it and opens the tree. Grete Berger is one of the cousins in the
-  // fixture's cousin marriage — her whole connected family component is her
-  // tree: root, 4 ancestors, 4 siblings (including the half-siblings from
-  // her father's second marriage), 2 descendants, 8 spouses and 3 relatives
-  // (cousins and in-law branches).
+  // enables it and opens the tree. Diagram mode is the clean blood-line
+  // spine: Grete Berger's root, 4 ancestors (I6, I10 and I6's parents I1/I2),
+  // 4 siblings (I16/I37 plus the half-siblings I21/I22 from her father's
+  // second marriage), 2 descendants (I27/I28) and 2 spouses (I14 and I13).
+  // In-laws and cousins are not drawn; the pyramid view keeps them.
   await expect(page.locator("#tab-tree")).toBeDisabled();
   await page.locator("#person-search").fill("Grete Berger");
   await page
@@ -46,7 +46,7 @@ test("the demo tree loads without a file: notice, markers, search and tree", asy
   await expect(page.locator("#tree-panel")).toBeVisible();
   await expect(
     page.locator('#tree-container g[role="button"]'),
-  ).toHaveCount(22);
+  ).toHaveCount(13);
   await expect(page.locator("#person-panel h2")).toHaveText("Grete Berger");
 });
 
