@@ -506,3 +506,47 @@ li[data-status="warn"] .badge {
   background: var(--primary);
   color: #fff;
 }
+
+/* Phones: panels stack in one column, toolbar wraps, padding tightens. */
+@media (max-width: 720px) {
+  body {
+    padding: var(--space-2);
+  }
+
+  /* Map/tree on top, the side panel below with its own scroll. */
+  #map-panel,
+  #tree-panel {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  #map-panel aside,
+  #person-panel {
+    max-height: 40%;
+    overflow-y: auto;
+  }
+
+  .toolbar {
+    flex-wrap: wrap;
+  }
+
+  /* Wrapped search takes the full row. */
+  .person-search {
+    flex: 1 1 100%;
+  }
+
+  #person-search {
+    width: 100%;
+  }
+
+  /* Comfortable tap targets. */
+  .file-button,
+  .tabs button {
+    min-height: 40px;
+  }
+
+  .file-button {
+    display: inline-flex;
+    align-items: center;
+  }
+}
