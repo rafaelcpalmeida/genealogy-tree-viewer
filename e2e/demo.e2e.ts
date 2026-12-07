@@ -125,3 +125,37 @@ test("the demo notice hides after a user file loads", async ({ page }) => {
   await waitUntilGeocoded(page);
   await expect(page.locator("#demo-notice")).toBeHidden();
 });
+
+test("family buses get end caps so neighbouring families read apart", async ({
+  page,
+}) => {
+  await waitUntilGeocoded(page);
+
+  // Open the demo tree at Heinrich Berger (I6): his two families (F4 and
+  // F7) route children through two separate buses at the same height.
+  await page.locator("#person-search").fill("Heinrich Berger");
+  await page
+    .locator("#search-results button")
+    .filter({ hasText: "Heinrich Berger" })
+    .first()
+    .click();
+  await expect(page.locator("#tree-panel")).toBeVisible();
+
+  // Every bus gets exactly two end caps; the bus horizontals are the only
+  // horizontal edge lines (stubs and drops are vertical).
+  const counts = await page.evaluate(() => {
+    const caps = document.querySelectorAll(
+      '#tree-container [data-bus-cap="true"]',
+    ).length;
+    const edges = [
+      ...document.querySelectorAll('#tree-container line[stroke="#c8bfae"]'),
+    ];
+    const buses = edges.filter(
+      (l) => l.getAttribute("y1") === l.getAttribute("y2"),
+    ).length;
+    return { caps, buses };
+  });
+  expect(counts.buses).toBeGreaterThanOrEqual(2);
+  expect(counts.caps).toBeGreaterThanOrEqual(2);
+  expect(counts.caps).toBe(counts.buses * 2);
+});
