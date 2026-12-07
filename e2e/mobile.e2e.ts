@@ -23,6 +23,11 @@ test("map tab: no horizontal scroll and places list below the map", async ({
 }) => {
   await expectNoHorizontalScroll(page);
 
+  // The header must stay compact so the panels keep the vertical budget.
+  const headerBox = await page.locator(".page-header").boundingBox();
+  expect(headerBox).not.toBeNull();
+  expect(headerBox!.height).toBeLessThanOrEqual(200);
+
   const mapBox = await page.locator("#map").boundingBox();
   const asideBox = await page.locator("#map-panel aside").boundingBox();
   expect(mapBox).not.toBeNull();
@@ -44,7 +49,12 @@ test("tree tab: no horizontal scroll and person panel below the tree", async ({
 
   await expectNoHorizontalScroll(page);
 
+  // The diagram keeps a usable share of the viewport height.
+  const viewportHeight = await page.evaluate(() => window.innerHeight);
   const treeBox = await page.locator("#tree-container").boundingBox();
+  expect(treeBox).not.toBeNull();
+  expect(treeBox!.height).toBeGreaterThanOrEqual(viewportHeight * 0.35);
+
   const personBox = await page.locator("#person-panel").boundingBox();
   expect(treeBox).not.toBeNull();
   expect(personBox).not.toBeNull();
