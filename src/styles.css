@@ -411,6 +411,19 @@ li[data-status="warn"] .badge {
   min-width: 0;
 }
 
+/* Diagram/Pyramid toggle above the tree. */
+.tree-modes {
+  display: inline-flex;
+  gap: var(--space-2);
+}
+
+.tree-modes button[aria-pressed="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+  font-weight: 600;
+}
+
 /* Person search lives in the toolbar; results drop down under the input. */
 .person-search {
   position: relative;
@@ -562,7 +575,8 @@ li[data-status="warn"] .badge {
 
   /* Comfortable tap targets. */
   .file-button,
-  .tabs button {
+  .tabs button,
+  .tree-modes button {
     min-height: 40px;
   }
 

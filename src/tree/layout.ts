@@ -1,3 +1,4 @@
+import type { GedcomData } from "../gedcom";
 import type { KinshipEdge, KinshipNode } from "./kinship";
 
 export const NODE_W = 200;
@@ -266,6 +267,78 @@ function resolveOverlaps(
     }
     prevRight = minLeft + unitWidth(unit);
   }
+}
+
+/**
+ * Ancestor pyramid: root at the bottom row, each ancestor generation one
+ * centred row above. Ahnentafel slot numbering: root = 1; for a node n, its
+ * FAMC husband gets slot 2n and wife 2n+1, whether or not the person exists —
+ * missing parents leave gaps so rows stay symmetric. A person reached twice
+ * (pedigree collapse) keeps the first slot. Only the root and its ancestors
+ * (generation <= 0) are placed: x = (i - (count - 1) / 2) * COL_W within the
+ * slot-sorted row, y = generation * ROW_H. Pure and deterministic.
+ */
+export function pyramidLayout(
+  data: GedcomData,
+  nodes: KinshipNode[],
+  edges: KinshipEdge[],
+): PositionedNode[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const root = nodes.find((n) => n.role === "root");
+  if (!root) return [];
+  // Everyone but the root must arrive over a parent edge, so the pyramid
+  // stays a subset of the diagram's connected blood line.
+  const hasParentEdge = new Set(
+    edges.filter((e) => e.kind === "parent").map((e) => e.to),
+  );
+
+  // FAMC parents in husband-then-wife order; empty when absent.
+  const famcParents = (id: string): string[] => {
+    const fam = data.families[data.individuals[id]?.familyAsChild ?? ""];
+    return fam ? [fam.husbandId, fam.wifeId] : [];
+  };
+
+  // Walk upward from the root assigning slots. Slots keep counting through
+  // missing parents; a person already slotted (pedigree collapse) keeps the
+  // first slot and is not re-walked.
+  const slotOf = new Map<string, number>([[root.id, 1]]);
+  const queue: Array<{ id: string; slot: number }> = [{ id: root.id, slot: 1 }];
+  while (queue.length > 0) {
+    const { id, slot } = queue.shift()!;
+    famcParents(id).forEach((parentId, i) => {
+      if (!parentId) return;
+      const childSlot = slot * 2 + i;
+      if (slotOf.has(parentId)) return;
+      slotOf.set(parentId, childSlot);
+      if (byId.has(parentId) && hasParentEdge.has(parentId)) {
+        queue.push({ id: parentId, slot: childSlot });
+      }
+    });
+  }
+
+  // Slot-sorted rows per generation (root at 0, ancestors above).
+  const rows = new Map<number, KinshipNode[]>();
+  for (const [id] of [...slotOf].sort((a, b) => a[1] - b[1])) {
+    const node = byId.get(id);
+    if (!node || node.generation > 0) continue;
+    if (node.id !== root.id && !hasParentEdge.has(node.id)) continue;
+    const row = rows.get(node.generation) ?? [];
+    row.push(node);
+    rows.set(node.generation, row);
+  }
+
+  const positioned: PositionedNode[] = [];
+  for (const generation of [...rows.keys()].sort((a, b) => b - a)) {
+    const row = rows.get(generation)!;
+    row.forEach((node, i) => {
+      positioned.push({
+        node,
+        x: (i - (row.length - 1) / 2) * COL_W,
+        y: generation * ROW_H,
+      });
+    });
+  }
+  return positioned;
 }
 
 /**

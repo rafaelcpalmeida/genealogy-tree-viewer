@@ -1,3 +1,4 @@
+import type { GedcomData } from "../gedcom";
 import type { KinshipDiagram, KinshipRole } from "./kinship";
 import {
   GAP_X,
@@ -6,6 +7,7 @@ import {
   familyBusPlan,
   familyGroups,
   layout,
+  pyramidLayout,
 } from "./layout";
 
 export interface Transform {
@@ -211,21 +213,40 @@ export function yearsLine(birthDate: string, deathDate: string): string {
   return "";
 }
 
+/** Tree view modes: the whole-family diagram or the ancestor pyramid. */
+export type TreeMode = "diagram" | "pyramid";
+
 /**
  * SVG diagram with drag-pan, wheel-zoom (toward the cursor) and two-finger
  * pinch-zoom (about the pinch midpoint).
  * Click a node → onSelect(id); double-click → onFocus(id).
  * Opens centred on the root node at scale 1, so large diagrams stay readable;
  * the "0" key still fits everything.
+ * In "pyramid" mode only the root and its ancestors are drawn (ahnentafel
+ * rows, parent edges only, no hulls or spouse links); `data` is required
+ * there for FAMC parent order.
  */
 export function renderTree(
   container: HTMLElement,
   diagram: KinshipDiagram,
   onSelect: (id: string) => void,
   onFocus: (id: string) => void,
+  data?: GedcomData,
+  mode: TreeMode = "diagram",
 ): void {
   container.textContent = "";
-  const positioned = layout(diagram.nodes, diagram.edges);
+  const positioned =
+    mode === "pyramid" && data
+      ? pyramidLayout(data, diagram.nodes, diagram.edges)
+      : layout(diagram.nodes, diagram.edges);
+  const positionedIds = new Set(positioned.map((p) => p.node.id));
+  // Pyramid mode draws parent edges between pyramid nodes only.
+  const drawEdges =
+    mode === "pyramid"
+      ? diagram.edges.filter(
+          (e) => e.kind === "parent" && positionedIds.has(e.from) && positionedIds.has(e.to),
+        )
+      : diagram.edges;
   const byId = new Map(positioned.map((p) => [p.node.id, p]));
   // People with a partner in the diagram get a mauve inset outline, so
   // spouse status stays visible without changing role fills.
@@ -267,7 +288,9 @@ export function renderTree(
 
   // Family-group hulls: computed once, drawn behind the nodes and used for
   // the fit bounds, so hull padding never clips at the container edges.
-  const hulls = familyGroups(positioned, diagram.edges);
+  // The pyramid has no spouse units, hence no hulls.
+  const hulls =
+    mode === "pyramid" ? [] : familyGroups(positioned, diagram.edges);
   const fitRects =
     hulls.length > 0
       ? hulls
@@ -321,7 +344,7 @@ export function renderTree(
   // children never produce crossing diagonals.
   const EDGE_STROKE = "#c8bfae";
   const EDGE_WIDTH = "1.5";
-  const busPlan = familyBusPlan(positioned, diagram.edges);
+  const busPlan = familyBusPlan(positioned, drawEdges);
   for (const d of busPlan.direct) {
     viewport.append(
       el("line", {
@@ -352,8 +375,9 @@ export function renderTree(
       viewport.append(line(drop.x, bus.busY, drop.x, drop.toY));
     }
   }
-  // Spouse links: distinct dashed style between the two nodes.
-  for (const edge of diagram.edges) {
+  // Spouse links: distinct dashed style between the two nodes. Pyramid
+  // mode has no spouses, so it skips them.
+  for (const edge of mode === "pyramid" ? [] : diagram.edges) {
     if (edge.kind !== "spouse") continue;
     const from = byId.get(edge.from);
     const to = byId.get(edge.to);
