@@ -132,7 +132,7 @@ test("family buses get end caps so neighbouring families read apart", async ({
   await waitUntilGeocoded(page);
 
   // Open the demo tree at Heinrich Berger (I6): his two families (F4 and
-  // F7) route children through two separate buses at the same height.
+  // F7) route children through two separate buses, staggered in height.
   await page.locator("#person-search").fill("Heinrich Berger");
   await page
     .locator("#search-results button")
@@ -158,4 +158,110 @@ test("family buses get end caps so neighbouring families read apart", async ({
   expect(counts.buses).toBeGreaterThanOrEqual(2);
   expect(counts.caps).toBeGreaterThanOrEqual(2);
   expect(counts.caps).toBe(counts.buses * 2);
+});
+
+test("family buses stagger in height so neighbouring spans never merge", async ({
+  page,
+}) => {
+  await waitUntilGeocoded(page);
+
+  // Open the demo tree at Heinrich Berger (I6), whose families route
+  // children through buses with close-by spans.
+  await page.locator("#person-search").fill("Heinrich Berger");
+  await page
+    .locator("#search-results button")
+    .filter({ hasText: "Heinrich Berger" })
+    .first()
+    .click();
+  await expect(page.locator("#tree-panel")).toBeVisible();
+
+  const result = await page.evaluate(() => {
+    const caps = document.querySelectorAll(
+      '#tree-container [data-bus-cap="true"]',
+    ).length;
+    // Horizontal bus lines: the only horizontal #c8bfae lines (stubs and
+    // drops are vertical; spouse links use another stroke).
+    const segments = [
+      ...document.querySelectorAll('#tree-container line[stroke="#c8bfae"]'),
+    ]
+      .filter((l) => l.getAttribute("y1") === l.getAttribute("y2"))
+      .map((l) => ({
+        y: Number(l.getAttribute("y1")),
+        x1: Math.min(
+          Number(l.getAttribute("x1")),
+          Number(l.getAttribute("x2")),
+        ),
+        x2: Math.max(
+          Number(l.getAttribute("x1")),
+          Number(l.getAttribute("x2")),
+        ),
+      }));
+    // Two segments at the same y whose x ranges overlap read as one
+    // continuous line; the stagger must prevent that.
+    let merged = 0;
+    for (let i = 0; i < segments.length; i++) {
+      for (let j = i + 1; j < segments.length; j++) {
+        const a = segments[i];
+        const b = segments[j];
+        if (a.y === b.y && a.x1 < b.x2 && b.x1 < a.x2) merged++;
+      }
+    }
+    return { caps, count: segments.length, merged };
+  });
+
+  expect(result.count).toBeGreaterThanOrEqual(2);
+  expect(result.merged).toBe(0);
+  expect(result.caps).toBe(result.count * 2);
+});
+
+test("pyramid-mode family buses stagger too, across both blocks", async ({
+  page,
+}) => {
+  await waitUntilGeocoded(page);
+
+  // Open the demo tree at Thomas Weber (I36) and switch to the pyramid:
+  // his ancestors route through buses between the ancestor blocks and the
+  // bottom block, and the stagger must apply there as well.
+  await page.locator("#person-search").fill("Thomas Weber");
+  await page
+    .locator("#search-results button")
+    .filter({ hasText: "Thomas Weber" })
+    .nth(1)
+    .click();
+  await expect(page.locator("#tree-panel")).toBeVisible();
+  await page.locator("#tree-mode-pyramid").click();
+
+  const result = await page.evaluate(() => {
+    const caps = document.querySelectorAll(
+      '#tree-container [data-bus-cap="true"]',
+    ).length;
+    const segments = [
+      ...document.querySelectorAll('#tree-container line[stroke="#c8bfae"]'),
+    ]
+      .filter((l) => l.getAttribute("y1") === l.getAttribute("y2"))
+      .map((l) => ({
+        y: Number(l.getAttribute("y1")),
+        x1: Math.min(
+          Number(l.getAttribute("x1")),
+          Number(l.getAttribute("x2")),
+        ),
+        x2: Math.max(
+          Number(l.getAttribute("x1")),
+          Number(l.getAttribute("x2")),
+        ),
+      }));
+    let merged = 0;
+    for (let i = 0; i < segments.length; i++) {
+      for (let j = i + 1; j < segments.length; j++) {
+        const a = segments[i];
+        const b = segments[j];
+        if (a.y === b.y && a.x1 < b.x2 && b.x1 < a.x2) merged++;
+      }
+    }
+    return { caps, count: segments.length, merged };
+  });
+
+  expect(result.count).toBeGreaterThanOrEqual(2);
+  expect(result.merged).toBe(0);
+  expect(result.caps).toBe(result.count * 2);
 });
