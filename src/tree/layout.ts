@@ -295,13 +295,16 @@ function resolveOverlaps(
 }
 
 /**
- * Ancestor pyramid: root at the bottom row, each ancestor generation one
- * centred row above. Ahnentafel slot numbering: root = 1; for a node n, its
- * FAMC husband gets slot 2n and wife 2n+1, whether or not the person exists —
- * missing parents leave gaps so rows stay symmetric. A person reached twice
- * (pedigree collapse) keeps the first slot. Only the root and its ancestors
- * (generation <= 0) are placed: x = (i - (count - 1) / 2) * COL_W within the
- * slot-sorted row, y = generation * ROW_H. Pure and deterministic.
+ * Whole-family pyramid: the root and its ancestors above, everyone else
+ * (descendants, siblings, spouses, in-laws, relatives) below. Ancestor rows
+ * use ahnentafel slot numbering: root = 1; for a node n, its FAMC husband
+ * gets slot 2n and wife 2n+1, whether or not the person exists — missing
+ * parents leave gaps so rows stay symmetric. A person reached twice
+ * (pedigree collapse) keeps the first slot; ancestor rows are centred with
+ * x = (i - (count - 1) / 2) * COL_W. The bottom block (root plus every
+ * non-ancestor member) goes through the standard layout() on the induced
+ * subgraph, shifted down so the root sits below the deepest ancestor row:
+ * root y = maxAncestorDistance * ROW_H + GAP_Y. Pure and deterministic.
  */
 export function pyramidLayout(
   data: GedcomData,
@@ -341,12 +344,13 @@ export function pyramidLayout(
     });
   }
 
-  // Slot-sorted rows per generation (root at 0, ancestors above).
+  // Slot-sorted ancestor rows per generation (above the root, which moves
+  // with the bottom block below).
   const rows = new Map<number, KinshipNode[]>();
   for (const [id] of [...slotOf].sort((a, b) => a[1] - b[1])) {
     const node = byId.get(id);
-    if (!node || node.generation > 0) continue;
-    if (node.id !== root.id && !hasParentEdge.has(node.id)) continue;
+    if (!node || node.generation > 0 || node.id === root.id) continue;
+    if (!hasParentEdge.has(node.id)) continue;
     const row = rows.get(node.generation) ?? [];
     row.push(node);
     rows.set(node.generation, row);
@@ -363,7 +367,25 @@ export function pyramidLayout(
       });
     });
   }
-  return positioned;
+
+  // Bottom block: the root plus every non-ancestor member, laid out on the
+  // induced subgraph by the standard diagram layout (generation rows), then
+  // shifted down so the root clears the deepest ancestor row.
+  const bottomIds = new Set(
+    nodes
+      .filter((n) => n.role !== "root" && n.role !== "ancestor")
+      .map((n) => n.id),
+  );
+  bottomIds.add(root.id);
+  const bottomNodes = nodes.filter((n) => bottomIds.has(n.id));
+  const bottomEdges = edges.filter(
+    (e) => bottomIds.has(e.from) && bottomIds.has(e.to),
+  );
+  const bottom = layout(bottomNodes, bottomEdges);
+  const deepestAncestorGen = rows.size > 0 ? Math.min(...rows.keys()) : 0;
+  const bottomOffset = -deepestAncestorGen * ROW_H + GAP_Y;
+  for (const p of bottom) p.y += bottomOffset;
+  return [...positioned, ...bottom];
 }
 
 /**

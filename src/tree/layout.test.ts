@@ -6,6 +6,7 @@ import { buildKinship, type KinshipEdge, type KinshipNode } from "./kinship";
 import {
   COL_W,
   GAP_X,
+  GAP_Y,
   NODE_H,
   NODE_W,
   ROW_H,
@@ -388,8 +389,9 @@ describe("pyramidLayout", () => {
     const positioned = pyramidLayout(data, nodes, edges);
     expect(positioned).toHaveLength(7);
     const byId = new Map(positioned.map((p) => [p.node.id, p]));
-    // Root at the bottom row (y = 0), centred at x = 0.
-    expect(byId.get("R")!.y).toBe(0);
+    // Root below the deepest ancestor row (2 generations up), in the bottom
+    // block's single-node row at x = 0.
+    expect(byId.get("R")!.y).toBe(2 * ROW_H + GAP_Y);
     expect(byId.get("R")!.x).toBe(0);
     // Parents one row above, two people centred on the root.
     expect(byId.get("Fat")!.y).toBe(-ROW_H);
@@ -451,7 +453,7 @@ describe("pyramidLayout", () => {
     expect(gpRow).toHaveLength(2);
   });
 
-  it("excludes descendants, spouses and relatives", () => {
+  it("places descendants, spouses and relatives below the root", () => {
     const data = makeData(
       [
         person("R", {
@@ -471,9 +473,37 @@ describe("pyramidLayout", () => {
     const { nodes, edges } = buildKinship(data, "R");
     const positioned = pyramidLayout(data, nodes, edges);
     const ids = positioned.map((p) => p.node.id).sort();
-    // Only the root and the one existing ancestor; spouse S, child C and
-    // the empty FAMC family's missing parents stay out.
-    expect(ids).toEqual(["Fat", "R"]);
+    // The whole connected family: root, ancestor Fat, spouse S, child C.
+    expect(ids).toEqual(["C", "Fat", "R", "S"]);
+    const byId = new Map(positioned.map((p) => [p.node.id, p]));
+    // The one ancestor sits above the root; the child below it.
+    expect(byId.get("Fat")!.y).toBeLessThan(byId.get("R")!.y);
+    expect(byId.get("C")!.y).toBeGreaterThan(byId.get("R")!.y);
+    assertNoOverlaps(positioned);
+  });
+
+  it("shows the whole connected family at the demo root", () => {
+    const data = parseGedcom(demoGed);
+    const { nodes, edges } = buildKinship(data, "I36");
+    const positioned = pyramidLayout(data, nodes, edges);
+    const byId = new Map(positioned.map((p) => [p.node.id, p]));
+    // Ancestors keep their centred ahnentafel rows above the root: I36's
+    // parents I33/I34 in generation -1.
+    expect(byId.get("I33")!.y).toBe(-ROW_H);
+    expect(byId.get("I34")!.y).toBe(-ROW_H);
+    expect(byId.get("I33")!.x).toBe(-COL_W / 2);
+    expect(byId.get("I34")!.x).toBe(COL_W / 2);
+    // Root below the deepest ancestor row (I1/I2 at generation -3).
+    expect(byId.get("I1")!.y).toBe(-3 * ROW_H);
+    expect(byId.get("I36")!.y).toBe(3 * ROW_H + GAP_Y);
+    // Non-ancestors join in below the ancestor rows: the in-law relative
+    // Grete Berger (I17, generation -1 by spread) and the sister Klara Weber
+    // (I35, generation 0) share the root's block.
+    expect(byId.get("I17")!.node.role).toBe("relative");
+    expect(byId.get("I17")!.y).toBeGreaterThan(byId.get("I1")!.y);
+    expect(byId.get("I35")!.node.role).toBe("sibling");
+    expect(byId.get("I35")!.y).toBe(byId.get("I36")!.y);
+    assertNoOverlaps(positioned);
   });
 });
 

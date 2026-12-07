@@ -222,8 +222,8 @@ export type TreeMode = "diagram" | "pyramid";
  * Click a node → onSelect(id); double-click → onFocus(id).
  * Opens centred on the root node at scale 1, so large diagrams stay readable;
  * the "0" key still fits everything.
- * In "pyramid" mode only the root and its ancestors are drawn (ahnentafel
- * rows, parent edges only, no hulls or spouse links); `data` is required
+ * In "pyramid" mode the whole connected family is drawn: ancestors in
+ * ahnentafel rows above the root, everyone else below it; `data` is required
  * there for FAMC parent order.
  */
 export function renderTree(
@@ -240,13 +240,11 @@ export function renderTree(
       ? pyramidLayout(data, diagram.nodes, diagram.edges)
       : layout(diagram.nodes, diagram.edges);
   const positionedIds = new Set(positioned.map((p) => p.node.id));
-  // Pyramid mode draws parent edges between pyramid nodes only.
-  const drawEdges =
-    mode === "pyramid"
-      ? diagram.edges.filter(
-          (e) => e.kind === "parent" && positionedIds.has(e.from) && positionedIds.has(e.to),
-        )
-      : diagram.edges;
+  // Edges between placed nodes only; the pyramid layout drops nothing, but
+  // this keeps the guard honest if the layouts ever diverge.
+  const drawEdges = diagram.edges.filter(
+    (e) => positionedIds.has(e.from) && positionedIds.has(e.to),
+  );
   const byId = new Map(positioned.map((p) => [p.node.id, p]));
   // People with a partner in the diagram get a mauve inset outline, so
   // spouse status stays visible without changing role fills.
@@ -288,7 +286,7 @@ export function renderTree(
 
   // Family-group hulls: computed once, drawn behind the nodes and used for
   // the fit bounds, so hull padding never clips at the container edges.
-  // The pyramid has no spouse units, hence no hulls.
+  // Diagram mode only: the pyramid has no hulls.
   const hulls =
     mode === "pyramid" ? [] : familyGroups(positioned, diagram.edges);
   const fitRects =
@@ -375,9 +373,8 @@ export function renderTree(
       viewport.append(line(drop.x, bus.busY, drop.x, drop.toY));
     }
   }
-  // Spouse links: distinct dashed style between the two nodes. Pyramid
-  // mode has no spouses, so it skips them.
-  for (const edge of mode === "pyramid" ? [] : diagram.edges) {
+  // Spouse links: distinct dashed style between the two nodes, in both modes.
+  for (const edge of drawEdges) {
     if (edge.kind !== "spouse") continue;
     const from = byId.get(edge.from);
     const to = byId.get(edge.to);
