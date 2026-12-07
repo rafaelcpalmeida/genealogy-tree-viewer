@@ -116,6 +116,24 @@ describe("buildKinship", () => {
     expect(edges).toContainEqual({ from: "R", to: "S", kind: "spouse" });
   });
 
+  it("keeps a descendant's spouse as spouse", () => {
+    const data = makeData(
+      [
+        person("R", { familiesAsSpouse: ["FR"] }),
+        person("S", { familiesAsSpouse: ["FR"] }),
+        person("C", { familyAsChild: "FR", familiesAsSpouse: ["FC"] }),
+        person("CS", { familiesAsSpouse: ["FC"] }),
+      ],
+      [
+        family("FR", { husbandId: "R", wifeId: "S", childIds: ["C"] }),
+        family("FC", { husbandId: "C", wifeId: "CS", childIds: [] }),
+      ],
+    );
+    const { nodes } = buildKinship(data, "R");
+    expect(nodeOf(nodes, "C").role).toBe("descendant");
+    expect(nodeOf(nodes, "CS").role).toBe("spouse");
+  });
+
   it("does not hang or duplicate on a FAMC cycle", () => {
     // Malformed data: A is a child of B and B is a child of A.
     const data = makeData(
@@ -239,6 +257,29 @@ describe("buildKinship whole-family component", () => {
     // A child sits one generation below its parent's row.
     expect(nodeOf(nodes, "C").generation).toBe(1);
     expect(nodeOf(nodes, "SP").role).toBe("spouse");
+  });
+
+  it("demotes in-laws married to each other to relative", () => {
+    // R marries S; S's parents SP1/SP2 are married to each other and to
+    // nobody in the blood line, so neither is a spouse.
+    const data = makeData(
+      [
+        person("R", { familiesAsSpouse: ["FR"] }),
+        person("S", { familyAsChild: "FS", familiesAsSpouse: ["FR"] }),
+        person("SP1", { familiesAsSpouse: ["FSP"] }),
+        person("SP2", { familiesAsSpouse: ["FSP"] }),
+      ],
+      [
+        family("FR", { husbandId: "R", wifeId: "S", childIds: [] }),
+        family("FS", { husbandId: "SP1", wifeId: "SP2", childIds: ["S"] }),
+        family("FSP", { husbandId: "SP1", wifeId: "SP2" }),
+      ],
+    );
+    const { nodes, edges } = buildKinship(data, "R");
+    expect(nodeOf(nodes, "SP1").role).toBe("relative");
+    expect(nodeOf(nodes, "SP2").role).toBe("relative");
+    // The marriage itself is still drawn.
+    expect(edges).toContainEqual({ from: "SP1", to: "SP2", kind: "spouse" });
   });
 
   it("includes the spouse's parents as relatives", () => {
