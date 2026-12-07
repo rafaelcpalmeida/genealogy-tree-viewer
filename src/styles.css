@@ -571,16 +571,38 @@ li[data-status="warn"] .badge {
     padding: var(--space-2);
   }
 
-  /* Map/tree on top, the side panel below with its own scroll. */
+  /* Shrink the header so the diagram keeps a usable vertical budget:
+     the subtitle and demo notice are informational, not functional. */
+  .subtitle,
+  #demo-notice {
+    display: none;
+  }
+
+  h1 {
+    font-size: 1.25rem;
+  }
+
+  /* Panels grow past main's height and the page scrolls vertically
+     instead of squeezing the diagram to a strip. 88dvh leaves room for
+     the diagram (>=45%), the modes row and the person panel (<=35%). */
   #map-panel,
   #tree-panel {
+    height: auto;
+    min-height: 88dvh;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
   }
 
+  /* Tighter header spacing so it stays within 200px. */
+  .toolbar,
+  .tabs {
+    margin-top: var(--space-2);
+  }
+
+  /* Side panel below the diagram with its own scroll. */
   #map-panel aside,
   #person-panel {
-    max-height: 40%;
+    max-height: 35dvh;
     overflow-y: auto;
   }
 
