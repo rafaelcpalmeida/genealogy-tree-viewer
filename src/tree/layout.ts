@@ -1,4 +1,4 @@
-import type { KinshipEdge, KinshipNode } from "./kinship";
+import type { KinshipEdge, KinshipNode, KinshipRole } from "./kinship";
 
 export const NODE_W = 200;
 export const NODE_H = 76;
@@ -6,6 +6,21 @@ export const GAP_X = 24;
 export const GAP_Y = 80;
 export const COL_W = NODE_W + GAP_X;
 export const ROW_H = NODE_H + GAP_Y;
+
+/** Roles that keep a unit in the blood line; the rest may be placed outwards. */
+const BLOOD_ROLES = new Set<KinshipRole>([
+  "root",
+  "ancestor",
+  "sibling",
+  "descendant",
+]);
+
+/**
+ * Outward distance from the anchor's centre to a side unit's centre: one node
+ * width plus two columns, so the unit always clears the root's own family
+ * block (root plus one spouse column each side).
+ */
+const SIDE_OFFSET = NODE_W + 2 * COL_W;
 
 export interface PositionedNode {
   node: KinshipNode;
@@ -27,12 +42,14 @@ export interface FamilyGroup {
 interface Kinship {
   byId: Map<string, KinshipNode>;
   parentsOf: Map<string, string[]>;
+  childrenOf: Map<string, string[]>;
   partnersOf: Map<string, string[]>;
 }
 
 function buildKinshipMaps(nodes: KinshipNode[], edges: KinshipEdge[]): Kinship {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const parentsOf = new Map<string, string[]>();
+  const childrenOf = new Map<string, string[]>();
   const partnersOf = new Map<string, string[]>();
   for (const e of edges) {
     if (!byId.has(e.from) || !byId.has(e.to)) continue;
@@ -41,6 +58,9 @@ function buildKinshipMaps(nodes: KinshipNode[], edges: KinshipEdge[]): Kinship {
       const list = parentsOf.get(e.from) ?? [];
       list.push(e.to);
       parentsOf.set(e.from, list);
+      const kids = childrenOf.get(e.to) ?? [];
+      kids.push(e.from);
+      childrenOf.set(e.to, kids);
     } else {
       const a = partnersOf.get(e.from) ?? [];
       a.push(e.to);
@@ -50,7 +70,7 @@ function buildKinshipMaps(nodes: KinshipNode[], edges: KinshipEdge[]): Kinship {
       partnersOf.set(e.to, b);
     }
   }
-  return { byId, parentsOf, partnersOf };
+  return { byId, parentsOf, childrenOf, partnersOf };
 }
 
 /**
@@ -229,6 +249,11 @@ export function layout(
     resolveOverlaps(unitsByGen.get(gen)!, xs);
   }
 
+  // Side families last: units with no blood-line member move outwards, next
+  // to the blood-line node they connect to. Hulls and fit bounds derive from
+  // the positioned nodes, so they follow automatically.
+  placeSideUnits(nodes, kin, unitsByGen, xs);
+
   return nodes.map((n) => ({
     node: n,
     x: xs.get(n.id) ?? 0,
@@ -265,6 +290,123 @@ function resolveOverlaps(
       for (const n of unit) xs.set(n.id, (xs.get(n.id) ?? 0) + delta);
     }
     prevRight = minLeft + unitWidth(unit);
+  }
+}
+
+/**
+ * Side families: a unit with no blood-line member (in-law families) is moved
+ * outwards, centred SIDE_OFFSET from the anchor's centre — right when the
+ * anchor is at or right of the root's centre, left otherwise. The anchor is
+ * the blood-line node the unit reaches over a spouse edge, or the blood-line
+ * spouse of a member's child (the in-law-parents case). Side units never move
+ * blood-line units; overlapping side units stack further outwards. Pure and
+ * deterministic.
+ */
+function placeSideUnits(
+  nodes: KinshipNode[],
+  kin: Kinship,
+  unitsByGen: Map<number, KinshipNode[][]>,
+  xs: Map<string, number>,
+): void {
+  const root = nodes.find((n) => n.role === "root");
+  if (!root) return;
+  const { byId, partnersOf, childrenOf } = kin;
+  const rootCenter = (xs.get(root.id) ?? 0) + NODE_W / 2;
+
+  const unitWidth = (unit: KinshipNode[]) =>
+    unit.length * NODE_W + (unit.length - 1) * GAP_X;
+  const unitLeft = (unit: KinshipNode[]) =>
+    Math.min(...unit.map((n) => xs.get(n.id) ?? 0));
+
+  interface SideUnit {
+    unit: KinshipNode[];
+    gen: number;
+    dir: 1 | -1;
+    desiredLeft: number;
+  }
+  const sideUnits: SideUnit[] = [];
+  const sideSet = new Set<KinshipNode[]>();
+  for (const [gen, units] of unitsByGen) {
+    for (const unit of units) {
+      if (unit.some((n) => BLOOD_ROLES.has(n.role))) continue;
+      // Anchor: a blood-line spouse of a member, else the blood-line spouse
+      // of a member's child.
+      let anchor: KinshipNode | undefined;
+      for (const m of unit) {
+        for (const pid of partnersOf.get(m.id) ?? []) {
+          const p = byId.get(pid);
+          if (p && BLOOD_ROLES.has(p.role)) {
+            anchor = p;
+            break;
+          }
+        }
+        if (anchor) break;
+        for (const childId of childrenOf.get(m.id) ?? []) {
+          for (const sid of partnersOf.get(childId) ?? []) {
+            const s = byId.get(sid);
+            if (s && BLOOD_ROLES.has(s.role)) {
+              anchor = s;
+              break;
+            }
+          }
+          if (anchor) break;
+        }
+        if (anchor) break;
+      }
+      if (!anchor) continue;
+      sideSet.add(unit);
+      const anchorCenter = (xs.get(anchor.id) ?? 0) + NODE_W / 2;
+      const dir: 1 | -1 = anchorCenter >= rootCenter ? 1 : -1;
+      const desiredCenter = anchorCenter + dir * SIDE_OFFSET;
+      sideUnits.push({
+        unit,
+        gen,
+        dir,
+        desiredLeft: desiredCenter - unitWidth(unit) / 2,
+      });
+    }
+  }
+  if (sideUnits.length === 0) return;
+
+  // Immovable obstacles: blood-line unit spans per generation.
+  const obstacles = new Map<number, [number, number][]>();
+  for (const [gen, units] of unitsByGen) {
+    obstacles.set(
+      gen,
+      units
+        .filter((u) => !sideSet.has(u))
+        .map((u): [number, number] => {
+          const left = unitLeft(u);
+          return [left, left + unitWidth(u)];
+        }),
+    );
+  }
+
+  // Place in desired-x order (ties keep generation/unit order); push each
+  // unit outwards until it clears every span already in its row.
+  sideUnits.sort((a, b) => a.desiredLeft - b.desiredLeft);
+  for (const { unit, gen, dir, desiredLeft } of sideUnits) {
+    const width = unitWidth(unit);
+    let left = desiredLeft;
+    let moved = true;
+    while (moved) {
+      moved = false;
+      for (const [lo, hi] of obstacles.get(gen) ?? []) {
+        if (left < hi + GAP_X && lo < left + width + GAP_X) {
+          left =
+            dir === 1
+              ? Math.max(left, hi + GAP_X)
+              : Math.min(left, lo - GAP_X - width);
+          moved = true;
+        }
+      }
+    }
+    const delta = left - unitLeft(unit);
+    if (delta !== 0) {
+      for (const n of unit) xs.set(n.id, (xs.get(n.id) ?? 0) + delta);
+    }
+    // gen comes from unitsByGen, so the obstacle list always exists.
+    obstacles.get(gen)!.push([left, left + width]);
   }
 }
 
