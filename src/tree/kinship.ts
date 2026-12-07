@@ -32,9 +32,9 @@ export interface KinshipDiagram {
  * (FAM CHID links), siblings and spouses at their partner's generation.
  * Cycle-safe against malformed data; spouse's own parents are not included.
  * Node order is deterministic: root, ancestors, siblings, descendants, spouses.
- * A person who also has a partner in the diagram takes the "spouse" role, so
- * couples that are blood relatives of the root show as spouses; the root keeps
- * the "root" role.
+ * Roles are blood-line first: the "spouse" role is only for partners with no
+ * blood-line role in the diagram. Partner status is shown by the view, not by
+ * the role.
  */
 export function buildKinship(
   data: GedcomData,
@@ -125,13 +125,9 @@ export function buildKinship(
         fam.husbandId === node.id ? fam.wifeId : fam.husbandId;
       if (!partnerId || partnerId === node.id) continue;
       if (!data.individuals[partnerId]) continue;
-      const partner = byId.get(partnerId);
-      if (partner) {
-        // Spouse wins over blood-line roles; the root keeps its role.
-        if (partner.role !== "root") partner.role = "spouse";
-      } else {
-        addNode(partnerId, node.generation, "spouse");
-      }
+      // Partners with no blood-line role in the diagram join as "spouse";
+      // existing nodes keep their role.
+      if (!byId.has(partnerId)) addNode(partnerId, node.generation, "spouse");
       addEdge(node.id, partnerId, "spouse");
     }
   }

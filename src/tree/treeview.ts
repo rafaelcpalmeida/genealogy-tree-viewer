@@ -226,6 +226,13 @@ export function renderTree(
   container.textContent = "";
   const positioned = layout(diagram.nodes, diagram.edges);
   const byId = new Map(positioned.map((p) => [p.node.id, p]));
+  // People with a partner in the diagram get a mauve inset outline, so
+  // spouse status stays visible without changing role fills.
+  const partnerIds = new Set(
+    diagram.edges
+      .filter((e) => e.kind === "spouse")
+      .flatMap((e) => [e.from, e.to]),
+  );
 
   // No role="application": nodes are plain buttons; the container only
   // labels and describes the diagram.
@@ -566,6 +573,23 @@ export function renderTree(
       "stroke-width": "1.5",
     });
     g.append(rect);
+    if (partnerIds.has(p.node.id)) {
+      // Inset outline on top of the role rect; the focus ring restyles the
+      // main rect, so the two never clash.
+      g.append(
+        el("rect", {
+          x: "3",
+          y: "3",
+          width: String(NODE_W - 6),
+          height: String(NODE_H - 6),
+          rx: "12",
+          fill: "none",
+          stroke: "#c9a2bd",
+          "stroke-width": "2",
+          "data-partner-outline": "true",
+        }),
+      );
+    }
     // High-contrast focus ring via SVG stroke (CSS outline is unreliable on
     // SVG elements across browsers).
     nodeEls.set(p.node.id, g);
