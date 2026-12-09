@@ -99,33 +99,69 @@ test("dragging a node moves it and its connected edge without panning", async ({
   expect(
     await rootLoc.evaluate((g) => getComputedStyle(g).cursor),
   ).toBe("grabbing");
-  // Drag 100px right and 50px down toward Klara: the rows no longer match,
-  // so the link must not draw a diagonal. The boxes end up overlapping
-  // deeply enough that the link hides instead (spouseLinkHidden): no drawn
-  // spouse line is diagonal, and the link touches the dragged card's new
-  // position zero or the old side-midpoint (the hidden case has none).
-  await page.mouse.move(cx + 100, cy + 50, { steps: 5 });
+  // Drag 100px left and 50px down: the rows no longer match, so the link
+  // must reroute as an elbow below the lower box — never a diagonal. The
+  // drag stays clear of Klara's box, so the link keeps drawing.
+  await page.mouse.move(cx - 100, cy + 50, { steps: 5 });
   await page.mouse.up();
   await page.waitForTimeout(100); // The redraw is throttled to one frame.
 
   const after = await readTree(page);
   // The card moved by exactly the screen delta.
-  expect(after.x - before.x).toBeCloseTo(100, 0);
+  expect(after.x - before.x).toBeCloseTo(-100, 0);
   expect(after.y - before.y).toBeCloseTo(50, 0);
   // Dragging a node must not pan the canvas: the viewport transform is
   // unchanged.
   expect(after.viewport).toBe(before.viewport);
-  // After the drag Otto's card overlaps Klara Schneider's box by more than
-  // the 40% skip limit, so their link hides (spouseLinkHidden) instead of
-  // drawing a diagonal: no straight line touches the dragged card any more,
-  // and no drawn spouse line is diagonal (same-row couples only).
+  // No drawn spouse line is diagonal (same-row couples only), and the
+  // dragged couple's link became one elbow that intersects no third card.
   expect(
-    after.spouse.some(
-      (l) =>
-        Math.abs(l.y1 - l.y2) > 0.01 ||
-        touchPoints.some((t) => endpointNear(l, t.x, t.y)),
-    ),
-  ).toBe(false);
+    after.spouse.filter((l) => Math.abs(l.y1 - l.y2) > 0.01),
+  ).toEqual([]);
+  const elbows = page.locator(
+    '#tree-container path[data-spouse-elbow="true"]',
+  );
+  await expect(elbows).toHaveCount(1);
+  const geometry = await page.evaluate(() => {
+    const rects = [
+      ...document.querySelectorAll('#tree-container g[role="button"]'),
+    ].map((g) => {
+      const m = /translate\((-?[\d.]+) (-?[\d.]+)\)/.exec(
+        g.getAttribute("transform") ?? "",
+      );
+      return { x: Number(m?.[1]), y: Number(m?.[2]) };
+    });
+    const elbow = document.querySelector(
+      '#tree-container path[data-spouse-elbow="true"]',
+    )! as SVGPathElement;
+    const len = elbow.getTotalLength();
+    const pts: { x: number; y: number }[] = [];
+    for (let i = 0; i <= 80; i++) {
+      const p = elbow.getPointAtLength((len * i) / 80);
+      pts.push({ x: p.x, y: p.y });
+    }
+    return { rects, pts };
+  });
+  // The elbow runs from one box's bottom-center to the other's; no sampled
+  // point is strictly inside any card (the endpoint boxes are touched only
+  // at their bottom edge, which the strict bounds exclude).
+  const atBottomCenter = (
+    p: { x: number; y: number },
+    r: { x: number; y: number },
+  ) => Math.abs(p.x - (r.x + 100)) < 1 && Math.abs(p.y - (r.y + 76)) < 1;
+  const start = geometry.pts[0];
+  const end = geometry.pts[geometry.pts.length - 1];
+  expect(
+    geometry.rects.some((r) => atBottomCenter(start, r)) &&
+      geometry.rects.some((r) => atBottomCenter(end, r)),
+  ).toBe(true);
+  for (const r of geometry.rects) {
+    for (const p of geometry.pts) {
+      const inside =
+        p.x > r.x && p.x < r.x + 200 && p.y > r.y && p.y < r.y + 76;
+      expect(inside, `elbow crosses card at ${r.x},${r.y}`).toBe(false);
+    }
+  }
   // After the drag the cursor is back to grab, and the drag did not select
   // (the person panel still shows Otto Weber).
   expect(
