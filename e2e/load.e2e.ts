@@ -4,16 +4,22 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/");
 });
 
-test("shows the header, the map tab by default, and the file input", async ({
+test("shows the header, the tree tab by default with the demo tree, and the file input", async ({
   page,
 }) => {
   await expect(page.locator("h1")).toHaveText("Genealogy Tree Viewer");
   await expect(page.locator("#file-input")).toBeAttached();
-  await expect(page.locator("#tab-map")).toHaveClass(/active/);
-  await expect(page.locator("#map-panel")).toBeVisible();
-  await expect(page.locator("#tree-panel")).toBeHidden();
-  // The Tree tab stays disabled until a person is selected (map popup or
-  // search result).
-  await expect(page.locator("#tab-tree")).toBeDisabled();
+  // The demo cold-opens on the Tree tab: the tree reading clean on first
+  // open is the moment, so no selection is needed to unlock it.
+  await expect(page.locator("#tab-tree")).toHaveClass(/active/);
+  await expect(page.locator("#tab-tree")).toBeEnabled();
+  await expect(page.locator("#tree-panel")).toBeVisible();
+  await expect(page.locator("#map-panel")).toBeHidden();
   await expect(page.locator("#demo-notice")).toBeVisible();
+  // The demo tree (Thomas Weber's blood line) is drawn right away, without
+  // waiting for the map's geocoding.
+  await expect(
+    page.locator('#tree-container g[role="button"]'),
+  ).toHaveCount(13);
+  await expect(page.locator("#person-panel h2")).toHaveText("Thomas Weber");
 });

@@ -9,6 +9,82 @@ test.beforeEach(async ({ page }) => {
   await waitUntilGeocoded(page);
 });
 
+test("search input and tab buttons are at least 44px tall", async ({
+  page,
+}) => {
+  const searchBox = await page.locator("#person-search").boundingBox();
+  expect(searchBox).not.toBeNull();
+  expect(searchBox!.height).toBeGreaterThanOrEqual(44);
+  for (const id of ["#tab-map", "#tab-tree"]) {
+    const box = await page.locator(id).boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+  }
+});
+
+test("tree controls, person links and the legend summary are at least 44px tall", async ({
+  page,
+}) => {
+  // The demo cold-opens on the Tree tab: the mode/zoom buttons, the legend
+  // summary and the root's person-panel family links are all live.
+  await expect(page.locator("#tree-panel")).toBeVisible();
+  for (const sel of [
+    "#tree-mode-diagram",
+    "#tree-mode-pyramid",
+    "#zoom-in",
+    "#zoom-out",
+    "#tree-legend summary",
+    "#person-panel ul button",
+    "#person-panel > button",
+  ]) {
+    const box = await page.locator(sel).first().boundingBox();
+    expect(box, sel).not.toBeNull();
+    expect(box!.height, sel).toBeGreaterThanOrEqual(44);
+  }
+});
+
+test("the legend starts collapsed on the phone viewport", async ({
+  page,
+}) => {
+  // The floating legend would cover diagram cards on phones, so it loads
+  // collapsed; tapping the summary opens it again.
+  await expect(page.locator("#tree-panel")).toBeVisible();
+  const legend = page.locator("#tree-legend");
+  await expect(legend.locator("ul")).toBeHidden();
+  await legend.locator("summary").click();
+  await expect(legend.locator("ul")).toBeVisible();
+});
+
+test("cold open fits the whole spine on the phone viewport", async ({
+  page,
+}) => {
+  // The demo root's spine is taller than the phone viewport: the cold open
+  // must fit it all (scale < 1) instead of showing mostly one root card.
+  const inside = await page.evaluate(() => {
+    const c = document.querySelector("#tree-container")!.getBoundingClientRect();
+    const cards = document.querySelectorAll(
+      '#tree-container svg g[role="button"]',
+    );
+    if (cards.length === 0) return null;
+    for (const card of cards) {
+      const r = card.getBoundingClientRect();
+      if (r.x < c.x - 1 || r.y < c.y - 1 || r.right > c.right + 1 || r.bottom > c.bottom + 1) {
+        return false;
+      }
+    }
+    return true;
+  });
+  expect(inside).toBe(true);
+  // And the view actually shrank to fit rather than staying at scale 1.
+  const scale = await page.evaluate(() => {
+    const m = /scale\(([^)]+)\)/.exec(
+      document.querySelector("#tree-container svg g")?.getAttribute("transform") ?? "",
+    );
+    return m ? Number(m[1]) : 1;
+  });
+  expect(scale).toBeLessThan(1);
+});
+
 /** No horizontal scrolling: content fits the viewport width. */
 async function expectNoHorizontalScroll(page: Page) {
   const scrollWidth = await page.evaluate(
@@ -21,6 +97,8 @@ async function expectNoHorizontalScroll(page: Page) {
 test("map tab: no horizontal scroll and places list below the map", async ({
   page,
 }) => {
+  // The demo cold-opens on the Tree tab; switch to the Map first.
+  await page.click("#tab-map");
   await expectNoHorizontalScroll(page);
 
   // The header must stay compact so the panels keep the vertical budget.

@@ -521,6 +521,14 @@ li[data-status="warn"] .badge {
   -webkit-user-select: none;
 }
 
+/* A live node drag must not select shell text either: the class is set on
+   pointerdown and removed on pointerup/cancel. */
+body.tree-node-drag,
+body.tree-node-drag * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 /* Tree legend overlay: a small card floating over the diagram's top-right
    corner. It is a grid item in the container's cell, so only its own box
    takes pointer events; the diagram stays draggable everywhere else. */
@@ -652,6 +660,28 @@ li[data-status="warn"] .badge {
 }
 
 /* Phones: panels stack in one column, toolbar wraps, padding tightens. */
+/* Phone and tablet widths, landscape phones included: the search input,
+   the tabs, the tree's mode/zoom buttons, the person-panel family links and
+   the legend summary meet the 44px touch guideline. Desktop keeps its
+   compact toolbar, which the tree-height guard needs. */
+@media (max-width: 900px) {
+  #person-search,
+  .tabs button,
+  .tree-modes button,
+  .tree-controls button,
+  #person-panel ul button,
+  #person-panel > button,
+  #tree-legend summary {
+    min-height: 44px;
+  }
+
+  /* The summary is a tap target too, so its label centres vertically. */
+  #tree-legend summary {
+    display: flex;
+    align-items: center;
+  }
+}
+
 @media (max-width: 720px) {
   body {
     padding: var(--space-2);
@@ -705,12 +735,10 @@ li[data-status="warn"] .badge {
     width: 100%;
   }
 
-  /* Comfortable tap targets. */
-  .file-button,
-  .tabs button,
-  .tree-controls button,
-  .tree-modes button {
-    min-height: 40px;
+  /* Comfortable tap targets: the 44px guideline. (Search, tabs, the tree
+     controls and the panel links carry their own 44px rule at <=900px.) */
+  .file-button {
+    min-height: 44px;
   }
 
   .file-button {

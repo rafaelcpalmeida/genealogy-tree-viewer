@@ -5,10 +5,12 @@ import {
   GAP_X,
   NODE_H,
   NODE_W,
+  busEdgeSegments,
   familyBusPlan,
   layout,
   pyramidFamilyLayout,
   roundedPath,
+  spouseLinkHidden,
   spouseLinkRoute,
   type PositionedNode,
 } from "./layout";
@@ -318,18 +320,18 @@ export function renderTree(
     width: NODE_W,
     height: NODE_H,
   }));
-  // Readable start view: centre the root node in the container at scale 1
-  // instead of shrinking the whole diagram to fit. The "0" key still fits.
+  // Cold-open view: phones fit the whole spine (scale capped at 1); desktop
+  // keeps the centred root at scale 1. The "0" key still fits.
   const rootNode = positioned.find((p) => p.node.role === "root");
-  let transform: Transform = rootNode
-    ? {
-        scale: 1,
-        x:
-          (svg.clientWidth || 800) / 2 - (rootNode.x + NODE_W / 2),
-        y:
-          (svg.clientHeight || 600) / 2 - (rootNode.y + NODE_H / 2),
-      }
-    : { x: 0, y: 0, scale: 1 };
+  let transform: Transform = initialTransform(
+    fitRects,
+    rootNode
+      ? { x: rootNode.x, y: rootNode.y, width: NODE_W, height: NODE_H }
+      : null,
+    svg.clientWidth || 800,
+    svg.clientHeight || 600,
+    window.matchMedia("(max-width: 720px)").matches,
+  );
 
   function applyTransform(): void {
     viewport.setAttribute(
@@ -374,101 +376,45 @@ export function renderTree(
         }),
       );
     }
-    const BUS_CAP_LEN = 8;
-    const edgePath = (d: string) =>
-      el("path", {
-        d,
-        fill: "none",
-        stroke: EDGE_STROKE,
-        "stroke-width": EDGE_WIDTH,
-      });
     for (const bus of busPlan.buses) {
       // One group per bus, tagged with the row-gap bounds the routing
       // respected (stub bottom, min child top), so tests can check bounds.
+      const childTop = Math.min(...bus.drops.map((d) => d.toY));
       const busGroup = el("g", {
         "data-bus-stub-y": String(bus.stubY),
-        "data-bus-child-top": String(
-          Math.min(...bus.drops.map((d) => d.toY)),
-        ),
+        "data-bus-child-top": String(childTop),
+        "data-bus-y": String(bus.busY),
+        "data-bus-inverted": String(childTop < bus.stubY),
       });
       edgeLayer.append(busGroup);
-      const line = (
-        x1: number,
-        y1: number,
-        x2: number,
-        y2: number,
-        extra: Record<string, string> = {},
-      ) =>
-        el("line", {
-          x1: String(x1),
-          y1: String(y1),
-          x2: String(x2),
-          y2: String(y2),
-          fill: "none",
-          stroke: EDGE_STROKE,
-          "stroke-width": EDGE_WIDTH,
-          ...extra,
-        });
-      const add = (node: SVGElement) => busGroup.append(node);
-      // Rounded elbows: where the stub meets the bus at a bus end, or a
-      // drop leaves the bus, the 90° bend becomes a small quadratic
-      // curve. The stub and drop lines stop short of the bend; the bus
-      // horizontal stays full-length underneath.
-      const stubAtEnd =
-        (bus.stubX === bus.busMinX || bus.stubX === bus.busMaxX) &&
-        bus.busMinX !== bus.busMaxX;
-      const stubEndY = stubAtEnd ? bus.busY - EDGE_CORNER_R : bus.busY;
-      add(line(bus.stubX, bus.stubY, bus.stubX, stubEndY));
-      add(line(bus.busMinX, bus.busY, bus.busMaxX, bus.busY));
-      if (stubAtEnd) {
-        const dir = bus.stubX === bus.busMinX ? 1 : -1;
-        add(
-          edgePath(
-            roundedPath(
-              [
-                { x: bus.stubX, y: stubEndY },
-                { x: bus.stubX, y: bus.busY },
-                { x: bus.stubX + dir * EDGE_CORNER_R, y: bus.busY },
-              ],
-              EDGE_CORNER_R,
-            ),
-          ),
-        );
-      }
-      for (const drop of bus.drops) {
-        if (drop.x === bus.stubX || bus.busMinX === bus.busMaxX) {
-          // Straight through the bus: no elbow to round.
-          add(line(drop.x, bus.busY, drop.x, drop.toY));
-          continue;
+      // busEdgeSegments owns the bend math: every straight portion starts
+      // exactly where its rounded curve ends, and inverted drags flip the
+      // stub and drop attachments to the box edges facing the bus.
+      for (const seg of busEdgeSegments(bus)) {
+        if (seg.kind === "line") {
+          busGroup.append(
+            el("line", {
+              x1: String(seg.x1),
+              y1: String(seg.y1),
+              x2: String(seg.x2),
+              y2: String(seg.y2),
+              fill: "none",
+              stroke: EDGE_STROKE,
+              "stroke-width": EDGE_WIDTH,
+              ...(seg.cap ? { "data-bus-cap": "true" } : {}),
+            }),
+          );
+        } else {
+          busGroup.append(
+            el("path", {
+              d: roundedPath(seg.points, EDGE_CORNER_R),
+              fill: "none",
+              stroke: EDGE_STROKE,
+              "stroke-width": EDGE_WIDTH,
+            }),
+          );
         }
-        // Curve approaches the drop from the stub's side of the bend.
-        const fromX = drop.x + (bus.stubX > drop.x ? EDGE_CORNER_R : -EDGE_CORNER_R);
-        add(
-          edgePath(
-            roundedPath(
-              [
-                { x: fromX, y: bus.busY },
-                { x: drop.x, y: bus.busY },
-                { x: drop.x, y: bus.busY + EDGE_CORNER_R },
-              ],
-              EDGE_CORNER_R,
-            ),
-          ),
-        );
-        add(line(drop.x, bus.busY + EDGE_CORNER_R, drop.x, drop.toY));
       }
-      // End caps: short downward ticks at both bus ends, so buses sharing a
-      // height read as separate brackets instead of one continuous line.
-      add(
-        line(bus.busMinX, bus.busY, bus.busMinX, bus.busY + BUS_CAP_LEN, {
-          "data-bus-cap": "true",
-        }),
-      );
-      add(
-        line(bus.busMaxX, bus.busY, bus.busMaxX, bus.busY + BUS_CAP_LEN, {
-          "data-bus-cap": "true",
-        }),
-      );
     }
     // Spouse links: distinct dashed style between the two nodes. When the
     // straight line would cut through a third person's box (after a drag),
@@ -480,6 +426,8 @@ export function renderTree(
       if (!from || !to) continue;
       const left = from.x <= to.x ? from : to;
       const right = from.x <= to.x ? to : from;
+      // Deep overlap buries the dashed link; the partner outline says "married".
+      if (spouseLinkHidden(left, right)) continue;
       const route = spouseLinkRoute(left, right, pos);
       if (route.kind === "straight") {
         edgeLayer.append(
@@ -806,6 +754,12 @@ export function renderTree(
       } | null = null;
       g.addEventListener("pointerdown", (e) => {
         e.stopPropagation();
+        // preventDefault stops the browser starting a text selection (the
+        // SVG is user-select: none, but the selection escaped to the side
+        // panels); the body class keeps selection off the whole shell while
+        // the drag is live.
+        e.preventDefault();
+        document.body.classList.add("tree-node-drag");
         nodeDrag = {
           pointerId: e.pointerId,
           lastX: e.clientX,
@@ -832,6 +786,7 @@ export function renderTree(
         if (!nodeDrag || e.pointerId !== nodeDrag.pointerId) return;
         if (nodeDrag.moved) suppressClick = true;
         nodeDrag = null;
+        document.body.classList.remove("tree-node-drag");
         g.style.cursor = "grab";
         // Capture may already be lost (e.g. browser took over); don't throw.
         try {
@@ -860,6 +815,28 @@ export function renderTree(
   redraw();
   // Exactly one node starts in the tab order.
   setRoving(rovingId);
+}
+
+/**
+ * Cold-open transform for a fresh tree. Phones fit the whole spine into the
+ * container (fitTransform caps scale at 1, never upscaling); every other
+ * width centres the root node at scale 1. Pure; the caller reads the
+ * viewport and the media query.
+ */
+export function initialTransform(
+  rects: Rect[],
+  root: Rect | null,
+  width: number,
+  height: number,
+  phone: boolean,
+): Transform {
+  if (phone) return fitTransform(rects, width, height);
+  if (!root) return { x: 0, y: 0, scale: 1 };
+  return {
+    scale: 1,
+    x: width / 2 - (root.x + NODE_W / 2),
+    y: height / 2 - (root.y + NODE_H / 2),
+  };
 }
 
 /**

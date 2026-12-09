@@ -36,6 +36,11 @@ const modePyramidBtn = document.querySelector<HTMLButtonElement>(
 )!;
 const personPanel = document.querySelector<HTMLElement>("#person-panel")!;
 const demoNotice = document.querySelector<HTMLElement>("#demo-notice")!;
+const treeLegend = document.querySelector<HTMLDetailsElement>("#tree-legend")!;
+
+// Phones: the floating legend would cover diagram cards, so it starts
+// collapsed; desktop keeps it open.
+treeLegend.open = !window.matchMedia("(max-width: 720px)").matches;
 
 let gedcom: GedcomData | null = null;
 let currentPlaces: MapPlace[] = [];
@@ -47,7 +52,12 @@ let loadCount = 0;
 let currentRootId: string | null = null;
 let treeMode: TreeMode = "diagram";
 
-async function loadGedcom(text: string): Promise<void> {
+// The demo's cold-open root (Thomas Weber's blood line, the tree the core
+// stage examined). The tree is the moment: the demo opens on the Tree tab
+// instead of waiting for a selection.
+const DEMO_ROOT_ID = "I9";
+
+async function loadGedcom(text: string, isDemo = false): Promise<void> {
   const load = ++loadCount;
 
   gedcom = parseGedcom(text);
@@ -56,10 +66,18 @@ async function loadGedcom(text: string): Promise<void> {
   personPanel.textContent = "";
   searchInput.value = "";
   searchResults.textContent = "";
-  // The Tree tab stays gated on person selection; a new file resets to it.
+  // For user files the Tree tab stays gated on person selection; a new
+  // file resets to the map.
   tabTreeBtn.disabled = true;
   currentRootId = null;
   showTab("map");
+  // Demo cold open: draw the tree immediately, without waiting for the
+  // map's geocoding, so the tree reads cleanly on first open.
+  if (isDemo) {
+    tabTreeBtn.disabled = false;
+    showTab("tree");
+    drawTree(DEMO_ROOT_ID);
+  }
   const groups = groupPlaces(collectPlaces(gedcom));
 
   listEl.textContent = "";
@@ -98,7 +116,7 @@ fileInput.addEventListener("change", async () => {
 });
 
 // Built-in demo tree: show a visualization before the user picks a file.
-void loadGedcom(demoGed);
+void loadGedcom(demoGed, true);
 
 // Tabs
 tabMapBtn.addEventListener("click", () => showTab("map"));
@@ -148,12 +166,28 @@ searchInput.addEventListener("input", () => {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = person.name || person.id;
-    button.addEventListener("click", () => openTree(person.id));
+    button.addEventListener("click", () => {
+      // Picking a result closes the dropdown (#search-results hides when empty).
+      searchResults.textContent = "";
+      openTree(person.id);
+    });
     li.append(button);
     searchResults.append(li);
   }
   if (matches.length === 0) {
     searchResults.append(statusLine("No matching people.", undefined));
+  }
+});
+
+// The dropdown also closes on Escape or a click anywhere else, so it never
+// stays open over the diagram.
+searchInput.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") searchResults.textContent = "";
+});
+document.addEventListener("click", (e) => {
+  const target = e.target as Node;
+  if (!searchResults.contains(target) && target !== searchInput) {
+    searchResults.textContent = "";
   }
 });
 
@@ -178,6 +212,9 @@ function openTree(personId: string): void {
 function drawTree(personId: string): void {
   if (!gedcom) return;
   currentRootId = personId;
+  // Fill the panel first: renderTree measures the container, and on phones
+  // the panel's height decides how much the diagram gets.
+  renderPersonPanel(personId);
   renderTree(
     treeEl,
     // Diagram mode draws the clean blood-line spine; pyramid mode keeps the
@@ -192,7 +229,6 @@ function drawTree(personId: string): void {
     gedcom,
     treeMode,
   );
-  renderPersonPanel(personId);
   updateModeButtons();
 }
 

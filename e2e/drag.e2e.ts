@@ -84,20 +84,12 @@ test("dragging a node moves it and its connected edge without panning", async ({
     { x: before.x, y: before.y + 38 },
     { x: before.x + 200, y: before.y + 38 },
   ];
-  // Find the spouse link that touches the root and remember its far end.
-  let farEnd: { x: number; y: number } | null = null;
-  for (const l of before.spouse) {
-    for (const t of touchPoints) {
-      if (endpointNear(l, t.x, t.y)) {
-        farEnd =
-          Math.hypot(l.x1 - t.x, l.y1 - t.y) < 0.5
-            ? { x: l.x2, y: l.y2 }
-            : { x: l.x1, y: l.y1 };
-      }
-    }
-  }
-  expect(farEnd).not.toBeNull();
-  const far = farEnd!;
+  // The root must carry a spouse link before the drag.
+  expect(
+    before.spouse.some((l) =>
+      touchPoints.some((t) => endpointNear(l, t.x, t.y)),
+    ),
+  ).toBe(true);
 
   const cx = box!.x + box!.width / 2;
   const cy = box!.y + box!.height / 2;
@@ -107,26 +99,69 @@ test("dragging a node moves it and its connected edge without panning", async ({
   expect(
     await rootLoc.evaluate((g) => getComputedStyle(g).cursor),
   ).toBe("grabbing");
-  await page.mouse.move(cx + 100, cy + 50, { steps: 5 });
+  // Drag 100px left and 50px down: the rows no longer match, so the link
+  // must reroute as an elbow below the lower box — never a diagonal. The
+  // drag stays clear of Klara's box, so the link keeps drawing.
+  await page.mouse.move(cx - 100, cy + 50, { steps: 5 });
   await page.mouse.up();
   await page.waitForTimeout(100); // The redraw is throttled to one frame.
 
   const after = await readTree(page);
   // The card moved by exactly the screen delta.
-  expect(after.x - before.x).toBeCloseTo(100, 0);
+  expect(after.x - before.x).toBeCloseTo(-100, 0);
   expect(after.y - before.y).toBeCloseTo(50, 0);
   // Dragging a node must not pan the canvas: the viewport transform is
   // unchanged.
   expect(after.viewport).toBe(before.viewport);
-  // The spouse link endpoint that touched the card followed it by the same
-  // delta; the far end (Klara's side) stayed put.
-  const followed = after.spouse.some((l) =>
-    touchPoints.some(
-      (t) =>
-        endpointNear(l, t.x + 100, t.y + 50) && endpointNear(l, far.x, far.y),
-    ),
+  // No drawn spouse line is diagonal (same-row couples only), and the
+  // dragged couple's link became one elbow that intersects no third card.
+  expect(
+    after.spouse.filter((l) => Math.abs(l.y1 - l.y2) > 0.01),
+  ).toEqual([]);
+  const elbows = page.locator(
+    '#tree-container path[data-spouse-elbow="true"]',
   );
-  expect(followed).toBe(true);
+  await expect(elbows).toHaveCount(1);
+  const geometry = await page.evaluate(() => {
+    const rects = [
+      ...document.querySelectorAll('#tree-container g[role="button"]'),
+    ].map((g) => {
+      const m = /translate\((-?[\d.]+) (-?[\d.]+)\)/.exec(
+        g.getAttribute("transform") ?? "",
+      );
+      return { x: Number(m?.[1]), y: Number(m?.[2]) };
+    });
+    const elbow = document.querySelector(
+      '#tree-container path[data-spouse-elbow="true"]',
+    )! as SVGPathElement;
+    const len = elbow.getTotalLength();
+    const pts: { x: number; y: number }[] = [];
+    for (let i = 0; i <= 80; i++) {
+      const p = elbow.getPointAtLength((len * i) / 80);
+      pts.push({ x: p.x, y: p.y });
+    }
+    return { rects, pts };
+  });
+  // The elbow runs from one box's bottom-center to the other's; no sampled
+  // point is strictly inside any card (the endpoint boxes are touched only
+  // at their bottom edge, which the strict bounds exclude).
+  const atBottomCenter = (
+    p: { x: number; y: number },
+    r: { x: number; y: number },
+  ) => Math.abs(p.x - (r.x + 100)) < 1 && Math.abs(p.y - (r.y + 76)) < 1;
+  const start = geometry.pts[0];
+  const end = geometry.pts[geometry.pts.length - 1];
+  expect(
+    geometry.rects.some((r) => atBottomCenter(start, r)) &&
+      geometry.rects.some((r) => atBottomCenter(end, r)),
+  ).toBe(true);
+  for (const r of geometry.rects) {
+    for (const p of geometry.pts) {
+      const inside =
+        p.x > r.x && p.x < r.x + 200 && p.y > r.y && p.y < r.y + 76;
+      expect(inside, `elbow crosses card at ${r.x},${r.y}`).toBe(false);
+    }
+  }
   // After the drag the cursor is back to grab, and the drag did not select
   // (the person panel still shows Otto Weber).
   expect(
@@ -247,4 +282,139 @@ test("nodes show a grab cursor before any drag", async ({ page }) => {
       ).cursor,
   );
   expect(cursor).toBe("grab");
+});
+
+test("dragging a node does not select shell text", async ({ page }) => {
+  await openOttoTree(page);
+  const rootLoc = page.locator(
+    '#tree-container g[role="button"][tabindex="0"]',
+  );
+  const box = await rootLoc.boundingBox();
+  expect(box).not.toBeNull();
+  const cx = box!.x + box!.width / 2;
+  const cy = box!.y + box!.height / 2;
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  // While the drag is live the body carries the no-selection class.
+  expect(
+    await page.evaluate(
+      () => document.body.classList.contains("tree-node-drag"),
+    ),
+  ).toBe(true);
+  await page.mouse.move(cx + 100, cy + 50, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(100);
+  expect(
+    await page.evaluate(
+      () => document.body.classList.contains("tree-node-drag"),
+    ),
+  ).toBe(false);
+  // No text selection escaped to the shell during the drag.
+  const selection = await page.evaluate(
+    () => window.getSelection()?.toString() ?? "",
+  );
+  expect(selection).toBe("");
+});
+
+test("an inverted drag keeps buses in the gap and every vertical attached", async ({
+  page,
+}) => {
+  await waitUntilGeocoded(page);
+
+  // Open the demo tree at the second Thomas Weber (I36): Otto Weber and
+  // Klara Schneider sit one row above him. Dragging Otto well below the
+  // children's row inverts the bus gap.
+  await page.locator("#person-search").fill("Thomas Weber");
+  await page
+    .locator("#search-results button")
+    .filter({ hasText: "Thomas Weber" })
+    .nth(1)
+    .click();
+  await expect(page.locator("#tree-panel")).toBeVisible();
+
+  const ottoLoc = page
+    .locator('#tree-container g[role="button"]')
+    .filter({ hasText: "Otto Weber" });
+  const box = await ottoLoc.boundingBox();
+  expect(box).not.toBeNull();
+  const cx = box!.x + box!.width / 2;
+  const cy = box!.y + box!.height / 2;
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx - 300, cy + 300, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForTimeout(100); // The redraw is throttled to one frame.
+
+  const result = await page.evaluate(() => {
+    const nodes = [
+      ...document.querySelectorAll('#tree-container g[role="button"]'),
+    ].map((g) => {
+      const m = /translate\((-?[\d.]+) (-?[\d.]+)\)/.exec(
+        g.getAttribute("transform") ?? "",
+      );
+      return { x: Number(m?.[1]), y: Number(m?.[2]) };
+    });
+    const buses = [
+      ...document.querySelectorAll("#tree-container g[data-bus-stub-y]"),
+    ].map((g) => {
+      const stubY = Number(g.getAttribute("data-bus-stub-y"));
+      const childTop = Number(g.getAttribute("data-bus-child-top"));
+      const busY = Number(g.getAttribute("data-bus-y"));
+      const inverted = g.getAttribute("data-bus-inverted") === "true";
+      // True horizontals/verticals only: a degenerate bus (one child
+      // aligned with the stub) draws a zero-length horizontal point.
+      const horizontals = [
+        ...g.querySelectorAll("line"),
+      ]
+        .filter(
+          (l) =>
+            l.getAttribute("y1") === l.getAttribute("y2") &&
+            l.getAttribute("x1") !== l.getAttribute("x2"),
+        )
+        .map((l) => Number(l.getAttribute("y1")));
+      const verticals = [
+        ...g.querySelectorAll("line"),
+      ]
+        .filter(
+          (l) =>
+            l.getAttribute("x1") === l.getAttribute("x2") &&
+            l.getAttribute("y1") !== l.getAttribute("y2"),
+        )
+        .map((l) => ({
+          y1: Number(l.getAttribute("y1")),
+          y2: Number(l.getAttribute("y2")),
+        }));
+      return { stubY, childTop, busY, inverted, horizontals, verticals };
+    });
+    return { nodes, buses };
+  });
+
+  // The drag inverted at least one family's row gap.
+  expect(result.buses.some((b) => b.inverted)).toBe(true);
+  for (const bus of result.buses) {
+    // At most one horizontal: the bus line (none when the bus degenerates
+    // to a point at the stub).
+    expect(bus.horizontals.length).toBeLessThanOrEqual(1);
+    // The bus stays strictly between its stub row and the children row.
+    const lo = Math.min(bus.stubY, bus.childTop);
+    const hi = Math.max(bus.stubY, bus.childTop);
+    expect(bus.busY).toBeGreaterThan(lo);
+    expect(bus.busY).toBeLessThan(hi);
+    // No dangling stub: every drawn vertical stays at the bus on one end
+    // (within the 8px corner radius) and ends at a box edge or the 8px cap
+    // on the other.
+    for (const v of bus.verticals) {
+      const vlo = Math.min(v.y1, v.y2);
+      const vhi = Math.max(v.y1, v.y2);
+      const nearBus = (y: number) => Math.abs(y - bus.busY) <= 8.5;
+      expect(nearBus(vlo) || nearBus(vhi)).toBe(true);
+      const far = nearBus(vlo) ? vhi : vlo;
+      const isCap = Math.abs(far - (bus.busY + 8)) < 0.5;
+      const isEdge = result.nodes.some(
+        (n) =>
+          Math.abs(far - n.y) < 0.5 || Math.abs(far - (n.y + 76)) < 0.5,
+      );
+      expect(isCap || isEdge).toBe(true);
+    }
+  }
 });

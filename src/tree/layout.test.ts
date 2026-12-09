@@ -10,6 +10,8 @@ import {
   NODE_W,
   ROW_H,
   EDGE_CORNER_R,
+  busEdgeSegments,
+  cornerRadius,
   countEdgeCrossings,
   familyBusPlan,
   layout,
@@ -17,6 +19,8 @@ import {
   pyramidLayout,
   roundedPath,
   segmentIntersectsRect,
+  SPOUSE_OVERLAP_SKIP,
+  spouseLinkHidden,
   spouseLinkRoute,
   type PositionedNode,
 } from "./layout";
@@ -758,6 +762,43 @@ describe("familyBusPlan", () => {
     }
   });
 
+  it("keeps the bus strictly between the bounds on a zero-gap clamp", () => {
+    // P is alone in its row, child C is unaligned below it; drag C's row
+    // up so its top lands exactly on the parent's bottom edge — a
+    // zero-width row gap. The clamp must still land strictly between
+    // stubY and childTop.
+    const nodes = [mk("P", 0), mk("K", 0), mk("C", 1)];
+    const edges: KinshipEdge[] = [
+      { from: "C", to: "P", kind: "parent" },
+      { from: "P", to: "K", kind: "spouse" },
+    ];
+    const positioned = layout(nodes, edges);
+    const p = positioned.find((x) => x.node.id === "P")!;
+    const k = positioned.find((x) => x.node.id === "K")!;
+    // P and K are adjacent with one GAP_X between the boxes.
+    expect(p.x + NODE_W + GAP_X).toBe(k.x);
+    // Drag C sideways off P's column (so it is not a direct line) and up
+    // so its top lands inside the parents' box span: the stagger finds no
+    // in-gap offset and the clamp takes over.
+    const plan = familyBusPlan(
+      positioned.map((x) =>
+        x.node.id === "C"
+          ? { ...x, y: p.y + NODE_H / 2, x: p.x - 2 * COL_W }
+          : x,
+      ),
+      edges,
+    );
+    expect(plan.direct).toEqual([]);
+    expect(plan.buses).toHaveLength(1);
+    const bus = plan.buses[0];
+    expect(bus.stubY).toBe(p.y + NODE_H);
+    // The clamp keeps the bus strictly between its bounds even with the
+    // gap degenerate.
+    const childTop = Math.min(...bus.drops.map((d) => d.toY));
+    expect(bus.busY).toBeGreaterThan(Math.min(bus.stubY, childTop));
+    expect(bus.busY).toBeLessThan(Math.max(bus.stubY, childTop));
+  });
+
   it("leaves childless couples unrouted", () => {
     const nodes = [mk("D", 0), mk("E", 0)];
     const edges: KinshipEdge[] = [{ from: "D", to: "E", kind: "spouse" }];
@@ -886,11 +927,57 @@ describe("spouseLinkRoute", () => {
     }
   });
 
-  it("keeps a straight diagonal when no box is in the way", () => {
+  it("routes an elbow instead of a diagonal when the rows differ", () => {
+    // Different y, nothing in the way: the link is still never diagonal —
+    // only same-row couples get a straight line.
     const left = placed("A", 0, 100);
     const right = placed("B", 300, 0);
     const route = spouseLinkRoute(left, right, [left, right]);
-    expect(route.kind).toBe("straight");
+    expect(route.kind).toBe("elbow");
+    if (route.kind !== "elbow") return;
+    // Down the left box's bottom-center, across below both boxes, up the
+    // right box's bottom-center; clearance = max bottom edge + 12.
+    expect(route.points).toEqual([
+      { x: 100, y: 176 },
+      { x: 100, y: 188 },
+      { x: 400, y: 188 },
+      { x: 400, y: 76 },
+    ]);
+  });
+
+  it("drops the elbow run below a third box sitting under it", () => {
+    // Left (0,100), right (500,0): the default run at y=188 would cut
+    // through D at (250,160)-(450,236); the +40 clearance (run at y=216)
+    // still cuts it, so the +68 clearance (run at y=244) is the first clean.
+    const left = placed("A", 0, 100);
+    const right = placed("B", 500, 0);
+    const under = placed("D", 250, 160);
+    const route = spouseLinkRoute(left, right, [left, right, under]);
+    expect(route.kind).toBe("elbow");
+    if (route.kind !== "elbow") return;
+    expect(route.points).toEqual([
+      { x: 100, y: 176 },
+      { x: 100, y: 244 },
+      { x: 600, y: 244 },
+      { x: 600, y: 76 },
+    ]);
+  });
+
+  it("takes the first clean clearance when an earlier one is blocked", () => {
+    // +12 (run 188) cuts C (140–216); +40 (run 216) still cuts it; +68
+    // (run 244) is the first clean height.
+    const left = placed("A", 0, 100);
+    const right = placed("B", 500, 0);
+    const under = placed("C", 250, 140);
+    const route = spouseLinkRoute(left, right, [left, right, under]);
+    expect(route.kind).toBe("elbow");
+    if (route.kind !== "elbow") return;
+    expect(route.points).toEqual([
+      { x: 100, y: 176 },
+      { x: 100, y: 244 },
+      { x: 600, y: 244 },
+      { x: 600, y: 76 },
+    ]);
   });
 
   it("routes an elbow below the lower box when a third box blocks", () => {
@@ -913,12 +1000,172 @@ describe("spouseLinkRoute", () => {
   });
 
   it("excludes the endpoints' own boxes as obstacles", () => {
-    // The straight line necessarily touches the endpoints' own rects'
-    // side midpoints; only third boxes may trigger the elbow.
+    // Different rows: the elbow is expected, but a box overlapping the
+    // left box's own rect must not add intersections or shift the clearance.
     const left = placed("A", 0, 100);
     const right = placed("B", 300, 0);
-    const route = spouseLinkRoute(left, right, [left, right]);
-    expect(route.kind).toBe("straight");
+    const own = placed("C", 0, 100); // Same rect as the left spouse.
+    const plain = spouseLinkRoute(left, right, [left, right]);
+    const withOwn = spouseLinkRoute(left, right, [left, right, own]);
+    expect(plain.kind).toBe("elbow");
+    expect(withOwn).toEqual(plain);
+  });
+});
+
+describe("spouseLinkHidden", () => {
+  const placed = (
+    id: string,
+    x: number,
+    y: number,
+  ): PositionedNode => ({
+    node: { id, person: person(id), generation: 0, role: "spouse" },
+    x,
+    y,
+  });
+
+  // With the left box at x = 0: overlap = NODE_W - span, span = right.x.
+
+  it("keeps the link when the boxes do not overlap", () => {
+    // Layout default: one GAP_X between the boxes.
+    expect(spouseLinkHidden(placed("A", 0, 0), placed("B", COL_W, 0))).toBe(
+      false,
+    );
+  });
+
+  it("keeps the link for a shallow overlap under the 40% limit", () => {
+    // Span 150, overlap 50 = 33% of the span.
+    expect(spouseLinkHidden(placed("A", 0, 0), placed("B", 150, 0))).toBe(
+      false,
+    );
+  });
+
+  it("hides the link past the 40% limit but not at it", () => {
+    // Exactly 40% overlap (span 1000/7, overlap 400/7) keeps; deeper hides.
+    expect(
+      spouseLinkHidden(placed("A", 0, 0), placed("B", 1000 / 7, 0)),
+    ).toBe(false);
+    expect(spouseLinkHidden(placed("A", 0, 0), placed("B", 120, 0))).toBe(
+      true, // overlap 80 = 67% of span 120
+    );
+  });
+
+  it("hides the link when the boxes stack exactly", () => {
+    expect(spouseLinkHidden(placed("A", 10, 0), placed("B", 10, 0))).toBe(
+      true,
+    );
+  });
+
+  it("uses the 0.4 fraction constant", () => {
+    expect(SPOUSE_OVERLAP_SKIP).toBe(0.4);
+  });
+});
+
+describe("busEdgeSegments", () => {
+  const mk = (id: string, generation: number): KinshipNode => ({
+    id,
+    person: person(id),
+    generation,
+    role: "spouse",
+  });
+
+  // A couple with two children: one bus, two drops, stub mid-span.
+  function coupleBus() {
+    const nodes = [mk("A", 0), mk("B", 0), mk("C1", 1), mk("C2", 1)];
+    const edges: KinshipEdge[] = [
+      { from: "A", to: "B", kind: "spouse" },
+      { from: "C1", to: "A", kind: "parent" },
+      { from: "C1", to: "B", kind: "parent" },
+      { from: "C2", to: "A", kind: "parent" },
+      { from: "C2", to: "B", kind: "parent" },
+    ];
+    return familyBusPlan(layout(nodes, edges), edges).buses[0];
+  }
+
+  it("starts every drop curve exactly on the bus and ends the riser there", () => {
+    const bus = coupleBus();
+    const segments = busEdgeSegments(bus);
+    const curves = segments.filter((s) => s.kind === "curve");
+    const lines = segments.filter((s) => s.kind === "line");
+    // One curve per drop; the stub is mid-span, so no stub curve.
+    expect(curves).toHaveLength(2);
+    for (const drop of bus.drops) {
+      const curve = curves.find(
+        (s) => s.kind === "curve" && s.points[1].x === drop.x,
+      );
+      expect(curve).toBeDefined();
+      if (!curve || curve.kind !== "curve") continue;
+      // The curve begins on the bus: no gap between riser and bus.
+      expect(curve.points[0].y).toBe(bus.busY);
+      expect(curve.points[1].y).toBe(bus.busY);
+      // The rendered curve's quadratic ends exactly where the straight
+      // riser starts: roundedPath's clamped radius, computed the same way.
+      const outLen = Math.abs(drop.toY - bus.busY);
+      const r = cornerRadius(EDGE_CORNER_R, outLen, EDGE_CORNER_R);
+      const sign = drop.toY > bus.busY ? 1 : -1;
+      const d = roundedPath(curve.points, EDGE_CORNER_R);
+      expect(d).toContain(
+        `Q ${drop.x} ${bus.busY} ${drop.x} ${bus.busY + sign * r}`,
+      );
+      const riser = lines.find(
+        (s) =>
+          s.kind === "line" &&
+          s.x1 === drop.x &&
+          s.x2 === drop.x &&
+          Math.abs(s.y1 - (bus.busY + sign * r)) < 1e-9 &&
+          s.y2 === drop.toY,
+      );
+      expect(riser).toBeDefined();
+    }
+  });
+
+  it("keeps an inverted bus in the gap and ends every vertical at an edge or cap", () => {
+    // A dragged child sits above its parent: stubY > child top, so the gap
+    // inverts. The bus stays strictly inside the gap between the rows, the
+    // stub attaches at the parent's top edge and the drop at the child's
+    // bottom edge; no vertical dangles.
+    const positioned: PositionedNode[] = [
+      { node: mk("P", 2), x: 0, y: 200 },
+      { node: mk("C", 0), x: 300, y: 0 },
+    ];
+    const edges: KinshipEdge[] = [{ from: "C", to: "P", kind: "parent" }];
+    const bus = familyBusPlan(positioned, edges).buses[0];
+    const segments = busEdgeSegments(bus);
+    const childBottom = NODE_H; // child at y 0
+    const parentTop = 200;
+    // The bus stays strictly inside the gap between the two rows.
+    expect(bus.busY).toBeGreaterThan(childBottom);
+    expect(bus.busY).toBeLessThan(parentTop);
+
+    const curves = segments.filter((s) => s.kind === "curve");
+    // Both curves begin on the bus, and reach the facing box edges.
+    for (const s of curves) {
+      if (s.kind !== "curve") continue;
+      expect(s.points[0].y).toBe(bus.busY);
+    }
+    const curveEnds = curves.map((s) =>
+      s.kind === "curve" ? s.points[s.points.length - 1].y : NaN,
+    );
+    expect(curveEnds).toContain(parentTop); // stub reaches the parent's top
+    expect(curveEnds).toContain(childBottom); // drop reaches the child's bottom
+
+    // Every drawn vertical line stays at the bus on one end and ends at a
+    // box edge or the 8px cap on the other.
+    const boxEdges = [0, childBottom, parentTop, parentTop + NODE_H];
+    const verticals = segments.filter(
+      (s) => s.kind === "line" && s.x1 === s.x2,
+    );
+    expect(verticals.length).toBeGreaterThanOrEqual(3); // stub, drop, caps
+    for (const s of verticals) {
+      if (s.kind !== "line") continue;
+      const [lo, hi] = [Math.min(s.y1, s.y2), Math.max(s.y1, s.y2)];
+      const nearBus = (y: number) =>
+        Math.abs(y - bus.busY) <= EDGE_CORNER_R + 1e-9;
+      expect(nearBus(lo) || nearBus(hi)).toBe(true);
+      const far = nearBus(lo) ? hi : lo;
+      const isEdge = boxEdges.some((y) => Math.abs(far - y) < 1e-9);
+      const isCap = Math.abs(far - (bus.busY + 8)) < 1e-9;
+      expect(isEdge || isCap).toBe(true);
+    }
   });
 });
 
