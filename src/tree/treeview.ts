@@ -10,6 +10,7 @@ import {
   layout,
   pyramidFamilyLayout,
   roundedPath,
+  spouseLinkHidden,
   spouseLinkRoute,
   type PositionedNode,
 } from "./layout";
@@ -319,18 +320,18 @@ export function renderTree(
     width: NODE_W,
     height: NODE_H,
   }));
-  // Readable start view: centre the root node in the container at scale 1
-  // instead of shrinking the whole diagram to fit. The "0" key still fits.
+  // Cold-open view: phones fit the whole spine (scale capped at 1); desktop
+  // keeps the centred root at scale 1. The "0" key still fits.
   const rootNode = positioned.find((p) => p.node.role === "root");
-  let transform: Transform = rootNode
-    ? {
-        scale: 1,
-        x:
-          (svg.clientWidth || 800) / 2 - (rootNode.x + NODE_W / 2),
-        y:
-          (svg.clientHeight || 600) / 2 - (rootNode.y + NODE_H / 2),
-      }
-    : { x: 0, y: 0, scale: 1 };
+  let transform: Transform = initialTransform(
+    fitRects,
+    rootNode
+      ? { x: rootNode.x, y: rootNode.y, width: NODE_W, height: NODE_H }
+      : null,
+    svg.clientWidth || 800,
+    svg.clientHeight || 600,
+    window.matchMedia("(max-width: 720px)").matches,
+  );
 
   function applyTransform(): void {
     viewport.setAttribute(
@@ -425,6 +426,8 @@ export function renderTree(
       if (!from || !to) continue;
       const left = from.x <= to.x ? from : to;
       const right = from.x <= to.x ? to : from;
+      // Deep overlap buries the dashed link; the partner outline says "married".
+      if (spouseLinkHidden(left, right)) continue;
       const route = spouseLinkRoute(left, right, pos);
       if (route.kind === "straight") {
         edgeLayer.append(
@@ -812,6 +815,28 @@ export function renderTree(
   redraw();
   // Exactly one node starts in the tab order.
   setRoving(rovingId);
+}
+
+/**
+ * Cold-open transform for a fresh tree. Phones fit the whole spine into the
+ * container (fitTransform caps scale at 1, never upscaling); every other
+ * width centres the root node at scale 1. Pure; the caller reads the
+ * viewport and the media query.
+ */
+export function initialTransform(
+  rects: Rect[],
+  root: Rect | null,
+  width: number,
+  height: number,
+  phone: boolean,
+): Transform {
+  if (phone) return fitTransform(rects, width, height);
+  if (!root) return { x: 0, y: 0, scale: 1 };
+  return {
+    scale: 1,
+    x: width / 2 - (root.x + NODE_W / 2),
+    y: height / 2 - (root.y + NODE_H / 2),
+  };
 }
 
 /**

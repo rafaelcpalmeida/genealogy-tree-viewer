@@ -55,6 +55,23 @@ test("the demo tree loads without a file: notice, markers, search and tree", asy
   await expect(page.locator("#person-panel h2")).toHaveText("Grete Berger");
 });
 
+test("picking a search result closes the dropdown", async ({ page }) => {
+  await page.locator("#person-search").fill("Grete Berger");
+  await expect(page.locator("#search-results button")).toHaveCount(1);
+  await page
+    .locator("#search-results button")
+    .filter({ hasText: "Grete Berger" })
+    .click();
+  await expect(page.locator("#tree-panel")).toBeVisible();
+  // The result list empties, and the empty list hides over the diagram.
+  await expect(page.locator("#search-results")).toBeHidden();
+  // Typing again rebuilds the list as usual.
+  await page.locator("#person-search").fill("Otto");
+  await expect(
+    page.locator("#search-results button").first(),
+  ).toBeVisible();
+});
+
 test("partnered people get a mauve outline, the root does not", async ({
   page,
 }) => {

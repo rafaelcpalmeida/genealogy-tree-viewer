@@ -660,13 +660,24 @@ body.tree-node-drag * {
 }
 
 /* Phones: panels stack in one column, toolbar wraps, padding tightens. */
-/* Phone and tablet widths, landscape phones included: the search input and
-   the tabs meet the 44px touch guideline. Desktop keeps its compact
-   toolbar, which the tree-height guard needs. */
+/* Phone and tablet widths, landscape phones included: the search input,
+   the tabs, the tree's mode/zoom buttons, the person-panel family links and
+   the legend summary meet the 44px touch guideline. Desktop keeps its
+   compact toolbar, which the tree-height guard needs. */
 @media (max-width: 900px) {
   #person-search,
-  .tabs button {
+  .tabs button,
+  .tree-modes button,
+  .tree-controls button,
+  #person-panel ul button,
+  #tree-legend summary {
     min-height: 44px;
+  }
+
+  /* The summary is a tap target too, so its label centres vertically. */
+  #tree-legend summary {
+    display: flex;
+    align-items: center;
   }
 }
 
@@ -723,11 +734,9 @@ body.tree-node-drag * {
     width: 100%;
   }
 
-  /* Comfortable tap targets: the 44px guideline. (Search and tabs carry
-     their own 44px rule at <=900px.) */
-  .file-button,
-  .tree-controls button,
-  .tree-modes button {
+  /* Comfortable tap targets: the 44px guideline. (Search, tabs, the tree
+     controls and the panel links carry their own 44px rule at <=900px.) */
+  .file-button {
     min-height: 44px;
   }
 

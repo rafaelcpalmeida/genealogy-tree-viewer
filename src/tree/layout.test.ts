@@ -19,6 +19,8 @@ import {
   pyramidLayout,
   roundedPath,
   segmentIntersectsRect,
+  SPOUSE_OVERLAP_SKIP,
+  spouseLinkHidden,
   spouseLinkRoute,
   type PositionedNode,
 } from "./layout";
@@ -921,6 +923,54 @@ describe("spouseLinkRoute", () => {
     const right = placed("B", 300, 0);
     const route = spouseLinkRoute(left, right, [left, right]);
     expect(route.kind).toBe("straight");
+  });
+});
+
+describe("spouseLinkHidden", () => {
+  const placed = (
+    id: string,
+    x: number,
+    y: number,
+  ): PositionedNode => ({
+    node: { id, person: person(id), generation: 0, role: "spouse" },
+    x,
+    y,
+  });
+
+  // With the left box at x = 0: overlap = NODE_W - span, span = right.x.
+
+  it("keeps the link when the boxes do not overlap", () => {
+    // Layout default: one GAP_X between the boxes.
+    expect(spouseLinkHidden(placed("A", 0, 0), placed("B", COL_W, 0))).toBe(
+      false,
+    );
+  });
+
+  it("keeps the link for a shallow overlap under the 40% limit", () => {
+    // Span 150, overlap 50 = 33% of the span.
+    expect(spouseLinkHidden(placed("A", 0, 0), placed("B", 150, 0))).toBe(
+      false,
+    );
+  });
+
+  it("hides the link past the 40% limit but not at it", () => {
+    // Exactly 40% overlap (span 1000/7, overlap 400/7) keeps; deeper hides.
+    expect(
+      spouseLinkHidden(placed("A", 0, 0), placed("B", 1000 / 7, 0)),
+    ).toBe(false);
+    expect(spouseLinkHidden(placed("A", 0, 0), placed("B", 120, 0))).toBe(
+      true, // overlap 80 = 67% of span 120
+    );
+  });
+
+  it("hides the link when the boxes stack exactly", () => {
+    expect(spouseLinkHidden(placed("A", 10, 0), placed("B", 10, 0))).toBe(
+      true,
+    );
+  });
+
+  it("uses the 0.4 fraction constant", () => {
+    expect(SPOUSE_OVERLAP_SKIP).toBe(0.4);
   });
 });
 

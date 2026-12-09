@@ -738,6 +738,30 @@ export function segmentIntersectsRect(
 /** Vertical clearance below the lower spouse box for an elbow link. */
 export const SPOUSE_ELBOW_CLEARANCE = 12;
 
+/**
+ * Horizontal-overlap fraction at which deeply overlapping spouse boxes hide
+ * the dashed link: past this, the boxes read as touching and the mauve
+ * partner outline already says "married". shortcut: span-based only — a
+ * vertical-only overlap never hides the link. Upgrade if vertical drag
+ * stacks turn out to bury links too.
+ */
+export const SPOUSE_OVERLAP_SKIP = 0.4;
+
+/**
+ * True when the two spouse boxes overlap so deeply that the dashed link
+ * between them would be buried: horizontal overlap exceeds 40% of the
+ * boxes' edge-to-edge span (their left-edge distance). `left` must be the
+ * box with the smaller x. Pure.
+ */
+export function spouseLinkHidden(
+  left: PositionedNode,
+  right: PositionedNode,
+): boolean {
+  const overlap = left.x + NODE_W - right.x;
+  if (overlap <= 0) return false;
+  return overlap > SPOUSE_OVERLAP_SKIP * (right.x - left.x);
+}
+
 export type SpouseLinkRoute =
   | { kind: "straight"; from: Point; to: Point }
   | { kind: "elbow"; points: Point[] };

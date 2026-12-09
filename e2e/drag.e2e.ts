@@ -107,13 +107,16 @@ test("dragging a node moves it and its connected edge without panning", async ({
   expect(
     await rootLoc.evaluate((g) => getComputedStyle(g).cursor),
   ).toBe("grabbing");
-  await page.mouse.move(cx + 100, cy + 50, { steps: 5 });
+  // A short drag toward Klara: far enough to move the card, short enough
+  // that the boxes stay under the 40% overlap limit and the dashed link
+  // still draws (deeper overlap hides it — spouseLinkHidden).
+  await page.mouse.move(cx + 40, cy + 50, { steps: 5 });
   await page.mouse.up();
   await page.waitForTimeout(100); // The redraw is throttled to one frame.
 
   const after = await readTree(page);
   // The card moved by exactly the screen delta.
-  expect(after.x - before.x).toBeCloseTo(100, 0);
+  expect(after.x - before.x).toBeCloseTo(40, 0);
   expect(after.y - before.y).toBeCloseTo(50, 0);
   // Dragging a node must not pan the canvas: the viewport transform is
   // unchanged.
@@ -123,7 +126,7 @@ test("dragging a node moves it and its connected edge without panning", async ({
   const followed = after.spouse.some((l) =>
     touchPoints.some(
       (t) =>
-        endpointNear(l, t.x + 100, t.y + 50) && endpointNear(l, far.x, far.y),
+        endpointNear(l, t.x + 40, t.y + 50) && endpointNear(l, far.x, far.y),
     ),
   );
   expect(followed).toBe(true);

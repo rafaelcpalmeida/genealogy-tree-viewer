@@ -161,7 +161,11 @@ searchInput.addEventListener("input", () => {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = person.name || person.id;
-    button.addEventListener("click", () => openTree(person.id));
+    button.addEventListener("click", () => {
+      // Picking a result closes the dropdown (#search-results hides when empty).
+      searchResults.textContent = "";
+      openTree(person.id);
+    });
     li.append(button);
     searchResults.append(li);
   }
@@ -191,6 +195,9 @@ function openTree(personId: string): void {
 function drawTree(personId: string): void {
   if (!gedcom) return;
   currentRootId = personId;
+  // Fill the panel first: renderTree measures the container, and on phones
+  // the panel's height decides how much the diagram gets.
+  renderPersonPanel(personId);
   renderTree(
     treeEl,
     // Diagram mode draws the clean blood-line spine; pyramid mode keeps the
@@ -205,7 +212,6 @@ function drawTree(personId: string): void {
     gedcom,
     treeMode,
   );
-  renderPersonPanel(personId);
   updateModeButtons();
 }
 
