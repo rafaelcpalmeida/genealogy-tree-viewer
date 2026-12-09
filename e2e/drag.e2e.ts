@@ -135,6 +135,109 @@ test("dragging a node moves it and its connected edge without panning", async ({
   await expect(page.locator("#person-panel h2")).toHaveText("Otto Weber");
 });
 
+test("spouse link elbows around a third node's box after a drag", async ({
+  page,
+}) => {
+  await waitUntilGeocoded(page);
+
+  // Open the demo tree at Thomas Weber (I36): Otto Weber and Klara
+  // Schneider sit one row above him, Thomas directly below Klara's side of
+  // the couple — the layout from the user's bug report.
+  await page.locator("#person-search").fill("Thomas Weber");
+  await page
+    .locator("#search-results button")
+    .filter({ hasText: "Thomas Weber" })
+    .nth(1)
+    .click();
+  await expect(page.locator("#tree-panel")).toBeVisible();
+
+  const ottoLoc = page
+    .locator('#tree-container g[role="button"]')
+    .filter({ hasText: "Otto Weber" });
+  await expect(ottoLoc).toHaveCount(1);
+  const box = await ottoLoc.boundingBox();
+  expect(box).not.toBeNull();
+
+  // Drag Otto down-left so the straight spouse line to Klara Schneider
+  // would cut through Thomas Weber's card.
+  const cx = box!.x + box!.width / 2;
+  const cy = box!.y + box!.height / 2;
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx - 300, cy + 200, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForTimeout(100); // The redraw is throttled to one frame.
+
+  const result = await page.evaluate(() => {
+    // Thomas Weber's card rect (the root), from the DOM.
+    const root = document.querySelector(
+      '#tree-container g[role="button"][tabindex="0"]',
+    )!;
+    const m = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(
+      root.getAttribute("transform") ?? "",
+    );
+    const rect = { x: Number(m?.[1]), y: Number(m?.[2]) };
+    const inRect = (x: number, y: number) =>
+      x > rect.x && x < rect.x + 200 && y > rect.y && y < rect.y + 76;
+    // The spouse link: sample the rendered elbow path densely.
+    const elbows = [
+      ...document.querySelectorAll(
+        '#tree-container path[data-spouse-elbow="true"]',
+      ),
+    ];
+    const straights = [
+      ...document.querySelectorAll('#tree-container line[stroke="#d4a9c6"]'),
+    ];
+    let elbowHits = false;
+    for (const p of elbows) {
+      const path = p as SVGPathElement;
+      const len = path.getTotalLength();
+      for (let i = 0; i <= 60; i++) {
+        const pt = path.getPointAtLength((len * i) / 60);
+        if (inRect(pt.x, pt.y)) elbowHits = true;
+      }
+    }
+    // Bus bounds: each bus group tags its stub bottom and min child top;
+    // the bus horizontal must sit strictly between them.
+    const buses = [
+      ...document.querySelectorAll("#tree-container g[data-bus-stub-y]"),
+    ].map((g) => {
+      const stubY = Number(g.getAttribute("data-bus-stub-y"));
+      const childTop = Number(g.getAttribute("data-bus-child-top"));
+      const ys = [
+        ...g.querySelectorAll("line"),
+      ]
+        .filter((l) => l.getAttribute("y1") === l.getAttribute("y2"))
+        .map((l) => Number(l.getAttribute("y1")));
+      return { stubY, childTop, ys };
+    });
+    return {
+      elbows: elbows.length,
+      straights: straights.length,
+      elbowHits,
+      buses,
+    };
+  });
+
+  // The blocked straight link became one elbow; the tree's other spouse
+  // couples (I9–I5, I1–I2) keep their straight lines. The elbow never
+  // enters Thomas's card.
+  expect(result.elbows).toBe(1);
+  expect(result.straights).toBe(2);
+  expect(result.elbowHits).toBe(false);
+  // Every bus stays strictly between its stub row and the children row.
+  expect(result.buses.length).toBeGreaterThan(0);
+  for (const bus of result.buses) {
+    expect(bus.ys).toHaveLength(1);
+    const lo = Math.min(bus.stubY, bus.childTop);
+    const hi = Math.max(bus.stubY, bus.childTop);
+    for (const y of bus.ys) {
+      expect(y).toBeGreaterThan(lo);
+      expect(y).toBeLessThan(hi);
+    }
+  }
+});
+
 test("nodes show a grab cursor before any drag", async ({ page }) => {
   await openOttoTree(page);
   const cursor = await page.evaluate(

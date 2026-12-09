@@ -9,6 +9,7 @@ import {
   layout,
   pyramidFamilyLayout,
   roundedPath,
+  spouseLinkRoute,
   type PositionedNode,
 } from "./layout";
 
@@ -382,6 +383,15 @@ export function renderTree(
         "stroke-width": EDGE_WIDTH,
       });
     for (const bus of busPlan.buses) {
+      // One group per bus, tagged with the row-gap bounds the routing
+      // respected (stub bottom, min child top), so tests can check bounds.
+      const busGroup = el("g", {
+        "data-bus-stub-y": String(bus.stubY),
+        "data-bus-child-top": String(
+          Math.min(...bus.drops.map((d) => d.toY)),
+        ),
+      });
+      edgeLayer.append(busGroup);
       const line = (
         x1: number,
         y1: number,
@@ -399,6 +409,7 @@ export function renderTree(
           "stroke-width": EDGE_WIDTH,
           ...extra,
         });
+      const add = (node: SVGElement) => busGroup.append(node);
       // Rounded elbows: where the stub meets the bus at a bus end, or a
       // drop leaves the bus, the 90° bend becomes a small quadratic
       // curve. The stub and drop lines stop short of the bend; the bus
@@ -407,11 +418,11 @@ export function renderTree(
         (bus.stubX === bus.busMinX || bus.stubX === bus.busMaxX) &&
         bus.busMinX !== bus.busMaxX;
       const stubEndY = stubAtEnd ? bus.busY - EDGE_CORNER_R : bus.busY;
-      edgeLayer.append(line(bus.stubX, bus.stubY, bus.stubX, stubEndY));
-      edgeLayer.append(line(bus.busMinX, bus.busY, bus.busMaxX, bus.busY));
+      add(line(bus.stubX, bus.stubY, bus.stubX, stubEndY));
+      add(line(bus.busMinX, bus.busY, bus.busMaxX, bus.busY));
       if (stubAtEnd) {
         const dir = bus.stubX === bus.busMinX ? 1 : -1;
-        edgeLayer.append(
+        add(
           edgePath(
             roundedPath(
               [
@@ -427,12 +438,12 @@ export function renderTree(
       for (const drop of bus.drops) {
         if (drop.x === bus.stubX || bus.busMinX === bus.busMaxX) {
           // Straight through the bus: no elbow to round.
-          edgeLayer.append(line(drop.x, bus.busY, drop.x, drop.toY));
+          add(line(drop.x, bus.busY, drop.x, drop.toY));
           continue;
         }
         // Curve approaches the drop from the stub's side of the bend.
         const fromX = drop.x + (bus.stubX > drop.x ? EDGE_CORNER_R : -EDGE_CORNER_R);
-        edgeLayer.append(
+        add(
           edgePath(
             roundedPath(
               [
@@ -444,22 +455,24 @@ export function renderTree(
             ),
           ),
         );
-        edgeLayer.append(line(drop.x, bus.busY + EDGE_CORNER_R, drop.x, drop.toY));
+        add(line(drop.x, bus.busY + EDGE_CORNER_R, drop.x, drop.toY));
       }
       // End caps: short downward ticks at both bus ends, so buses sharing a
       // height read as separate brackets instead of one continuous line.
-      edgeLayer.append(
+      add(
         line(bus.busMinX, bus.busY, bus.busMinX, bus.busY + BUS_CAP_LEN, {
           "data-bus-cap": "true",
         }),
       );
-      edgeLayer.append(
+      add(
         line(bus.busMaxX, bus.busY, bus.busMaxX, bus.busY + BUS_CAP_LEN, {
           "data-bus-cap": "true",
         }),
       );
     }
-    // Spouse links: distinct dashed style between the two nodes.
+    // Spouse links: distinct dashed style between the two nodes. When the
+    // straight line would cut through a third person's box (after a drag),
+    // the link routes as an elbow below the lower spouse instead.
     for (const edge of diagram.edges) {
       if (edge.kind !== "spouse") continue;
       const from = posById.get(edge.from);
@@ -467,17 +480,31 @@ export function renderTree(
       if (!from || !to) continue;
       const left = from.x <= to.x ? from : to;
       const right = from.x <= to.x ? to : from;
-      edgeLayer.append(
-        el("line", {
-          x1: String(left.x + NODE_W),
-          y1: String(left.y + NODE_H / 2),
-          x2: String(right.x),
-          y2: String(right.y + NODE_H / 2),
-          stroke: "#d4a9c6",
-          "stroke-width": "2",
-          "stroke-dasharray": "6 4",
-        }),
-      );
+      const route = spouseLinkRoute(left, right, pos);
+      if (route.kind === "straight") {
+        edgeLayer.append(
+          el("line", {
+            x1: String(route.from.x),
+            y1: String(route.from.y),
+            x2: String(route.to.x),
+            y2: String(route.to.y),
+            stroke: "#d4a9c6",
+            "stroke-width": "2",
+            "stroke-dasharray": "6 4",
+          }),
+        );
+      } else {
+        edgeLayer.append(
+          el("path", {
+            d: roundedPath(route.points, EDGE_CORNER_R),
+            fill: "none",
+            stroke: "#d4a9c6",
+            "stroke-width": "2",
+            "stroke-dasharray": "6 4",
+            "data-spouse-elbow": "true",
+          }),
+        );
+      }
     }
     for (const p of pos) {
       nodeEls.get(p.node.id)?.setAttribute(

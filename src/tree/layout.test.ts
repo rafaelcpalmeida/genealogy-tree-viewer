@@ -16,6 +16,8 @@ import {
   pyramidFamilyLayout,
   pyramidLayout,
   roundedPath,
+  segmentIntersectsRect,
+  spouseLinkRoute,
   type PositionedNode,
 } from "./layout";
 
@@ -822,3 +824,127 @@ describe("roundedPath", () => {
   });
 });
 
+
+describe("segmentIntersectsRect", () => {
+  // Rect spans [100, 300] x [50, 130].
+  const rect = { x: 100, y: 50, width: 200, height: 80 };
+
+  it("detects a segment crossing the middle", () => {
+    expect(segmentIntersectsRect(0, 90, 400, 90, rect)).toBe(true);
+  });
+
+  it("detects a diagonal clipping a corner", () => {
+    expect(segmentIntersectsRect(0, 0, 400, 200, rect)).toBe(true);
+  });
+
+  it("detects a segment ending inside the rect", () => {
+    expect(segmentIntersectsRect(0, 0, 150, 90, rect)).toBe(true);
+  });
+
+  it("misses a segment passing above the rect", () => {
+    expect(segmentIntersectsRect(0, 20, 400, 20, rect)).toBe(false);
+  });
+
+  it("misses a segment stopping short of the rect", () => {
+    expect(segmentIntersectsRect(0, 90, 50, 90, rect)).toBe(false);
+  });
+
+  it("does not count a single-point touch at a corner", () => {
+    // Ends exactly at the top-left corner without entering the rect.
+    expect(segmentIntersectsRect(0, 50, 100, 50, rect)).toBe(false);
+    expect(segmentIntersectsRect(50, 50, 100, 50, rect)).toBe(false);
+  });
+
+  it("counts a segment lying along an edge", () => {
+    expect(segmentIntersectsRect(100, 50, 300, 50, rect)).toBe(true);
+  });
+});
+
+describe("spouseLinkRoute", () => {
+  const placed = (
+    id: string,
+    x: number,
+    y: number,
+  ): PositionedNode => ({
+    node: { id, person: person(id), generation: 0, role: "spouse" },
+    x,
+    y,
+  });
+
+  it("keeps the straight link when both spouses share a row", () => {
+    const left = placed("A", 0, 0);
+    const right = placed("B", 300, 0);
+    const route = spouseLinkRoute(left, right, [
+      left,
+      right,
+      placed("C", 600, 0),
+    ]);
+    expect(route.kind).toBe("straight");
+    if (route.kind === "straight") {
+      expect(route.from).toEqual({ x: NODE_W, y: NODE_H / 2 });
+      expect(route.to).toEqual({ x: 300, y: NODE_H / 2 });
+    }
+  });
+
+  it("keeps a straight diagonal when no box is in the way", () => {
+    const left = placed("A", 0, 100);
+    const right = placed("B", 300, 0);
+    const route = spouseLinkRoute(left, right, [left, right]);
+    expect(route.kind).toBe("straight");
+  });
+
+  it("routes an elbow below the lower box when a third box blocks", () => {
+    // Left spouse dragged down; the straight side-to-side line would cut
+    // through the middle box.
+    const left = placed("A", 0, 100);
+    const right = placed("B", 300, 0);
+    const blocker = placed("C", 120, 40);
+    const route = spouseLinkRoute(left, right, [left, right, blocker]);
+    expect(route.kind).toBe("elbow");
+    if (route.kind !== "elbow") return;
+    // Down the left box's bottom-center, across below both boxes, up the
+    // right box's bottom-center; clearance = max bottom edge + 12.
+    expect(route.points).toEqual([
+      { x: 100, y: 176 },
+      { x: 100, y: 188 },
+      { x: 400, y: 188 },
+      { x: 400, y: 76 },
+    ]);
+  });
+
+  it("excludes the endpoints' own boxes as obstacles", () => {
+    // The straight line necessarily touches the endpoints' own rects'
+    // side midpoints; only third boxes may trigger the elbow.
+    const left = placed("A", 0, 100);
+    const right = placed("B", 300, 0);
+    const route = spouseLinkRoute(left, right, [left, right]);
+    expect(route.kind).toBe("straight");
+  });
+});
+
+describe("familyBusPlan clamp fallback", () => {
+  const mk = (id: string, generation: number): KinshipNode => ({
+    id,
+    person: person(id),
+    generation,
+    role: "spouse",
+  });
+
+  it("clamps the bus into the gap when a drag inverts the row gap", () => {
+    // A dragged couple sits below their child: stubY > child top, so no
+    // stagger offset fits the gap; the bus clamps to the gap midpoint and
+    // stays strictly between the stub row and the children row.
+    const positioned: PositionedNode[] = [
+      { node: mk("P", 2), x: 0, y: 200 },
+      { node: mk("C", 0), x: 300, y: 0 },
+    ];
+    const edges: KinshipEdge[] = [{ from: "C", to: "P", kind: "parent" }];
+    const plan = familyBusPlan(positioned, edges);
+    expect(plan.buses).toHaveLength(1);
+    const bus = plan.buses[0];
+    expect(bus.stubY).toBe(200 + NODE_H);
+    expect(bus.busY).toBeGreaterThan(0);
+    expect(bus.busY).toBeLessThan(bus.stubY);
+    expect(bus.busY).toBe((bus.stubY + 0) / 2);
+  });
+});
