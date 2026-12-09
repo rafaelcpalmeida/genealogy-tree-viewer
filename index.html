@@ -57,6 +57,43 @@
             <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
           </div>
           <div id="tree-container"></div>
+          <details id="tree-legend" open>
+            <summary>Legend</summary>
+            <ul>
+              <li>
+                <span class="legend-swatch legend-root" aria-hidden="true"></span>
+                Root person
+              </li>
+              <li>
+                <span class="legend-swatch" aria-hidden="true"></span>
+                Family member
+              </li>
+              <li>
+                <span
+                  class="legend-swatch legend-partner"
+                  aria-hidden="true"
+                ></span>
+                Has spouse
+              </li>
+              <li>
+                <span
+                  class="legend-line legend-line-solid"
+                  aria-hidden="true"
+                ></span>
+                Parent and child
+              </li>
+              <li>
+                <span
+                  class="legend-line legend-line-dashed"
+                  aria-hidden="true"
+                ></span>
+                Spouses
+              </li>
+            </ul>
+            <p class="legend-hint">
+              Drag a person to rearrange. Scroll or + / − to zoom.
+            </p>
+          </details>
         </div>
         <aside id="person-panel" class="card"></aside>
       </section>

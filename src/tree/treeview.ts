@@ -701,13 +701,14 @@ export function renderTree(
     name.textContent = p.node.person.name || p.node.id;
     g.append(name);
     if (years) {
+      // Muted, one step below the name: the hierarchy stays name > dates.
       const yearsEl = el(
         "text",
         {
           x: String(NODE_W / 2),
           y: "56",
           "text-anchor": "middle",
-          "font-size": "13",
+          "font-size": "12",
           fill: "#5d564d",
         },
       );
