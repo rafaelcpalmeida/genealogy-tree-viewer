@@ -670,6 +670,7 @@ body.tree-node-drag * {
   .tree-modes button,
   .tree-controls button,
   #person-panel ul button,
+  #person-panel > button,
   #tree-legend summary {
     min-height: 44px;
   }

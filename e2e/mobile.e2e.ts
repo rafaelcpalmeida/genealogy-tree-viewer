@@ -35,11 +35,24 @@ test("tree controls, person links and the legend summary are at least 44px tall"
     "#zoom-out",
     "#tree-legend summary",
     "#person-panel ul button",
+    "#person-panel > button",
   ]) {
     const box = await page.locator(sel).first().boundingBox();
     expect(box, sel).not.toBeNull();
     expect(box!.height, sel).toBeGreaterThanOrEqual(44);
   }
+});
+
+test("the legend starts collapsed on the phone viewport", async ({
+  page,
+}) => {
+  // The floating legend would cover diagram cards on phones, so it loads
+  // collapsed; tapping the summary opens it again.
+  await expect(page.locator("#tree-panel")).toBeVisible();
+  const legend = page.locator("#tree-legend");
+  await expect(legend.locator("ul")).toBeHidden();
+  await legend.locator("summary").click();
+  await expect(legend.locator("ul")).toBeVisible();
 });
 
 test("cold open fits the whole spine on the phone viewport", async ({

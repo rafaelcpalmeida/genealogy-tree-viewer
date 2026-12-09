@@ -84,20 +84,12 @@ test("dragging a node moves it and its connected edge without panning", async ({
     { x: before.x, y: before.y + 38 },
     { x: before.x + 200, y: before.y + 38 },
   ];
-  // Find the spouse link that touches the root and remember its far end.
-  let farEnd: { x: number; y: number } | null = null;
-  for (const l of before.spouse) {
-    for (const t of touchPoints) {
-      if (endpointNear(l, t.x, t.y)) {
-        farEnd =
-          Math.hypot(l.x1 - t.x, l.y1 - t.y) < 0.5
-            ? { x: l.x2, y: l.y2 }
-            : { x: l.x1, y: l.y1 };
-      }
-    }
-  }
-  expect(farEnd).not.toBeNull();
-  const far = farEnd!;
+  // The root must carry a spouse link before the drag.
+  expect(
+    before.spouse.some((l) =>
+      touchPoints.some((t) => endpointNear(l, t.x, t.y)),
+    ),
+  ).toBe(true);
 
   const cx = box!.x + box!.width / 2;
   const cy = box!.y + box!.height / 2;
@@ -107,29 +99,33 @@ test("dragging a node moves it and its connected edge without panning", async ({
   expect(
     await rootLoc.evaluate((g) => getComputedStyle(g).cursor),
   ).toBe("grabbing");
-  // A short drag toward Klara: far enough to move the card, short enough
-  // that the boxes stay under the 40% overlap limit and the dashed link
-  // still draws (deeper overlap hides it — spouseLinkHidden).
-  await page.mouse.move(cx + 40, cy + 50, { steps: 5 });
+  // Drag 100px right and 50px down toward Klara: the rows no longer match,
+  // so the link must not draw a diagonal. The boxes end up overlapping
+  // deeply enough that the link hides instead (spouseLinkHidden): no drawn
+  // spouse line is diagonal, and the link touches the dragged card's new
+  // position zero or the old side-midpoint (the hidden case has none).
+  await page.mouse.move(cx + 100, cy + 50, { steps: 5 });
   await page.mouse.up();
   await page.waitForTimeout(100); // The redraw is throttled to one frame.
 
   const after = await readTree(page);
   // The card moved by exactly the screen delta.
-  expect(after.x - before.x).toBeCloseTo(40, 0);
+  expect(after.x - before.x).toBeCloseTo(100, 0);
   expect(after.y - before.y).toBeCloseTo(50, 0);
   // Dragging a node must not pan the canvas: the viewport transform is
   // unchanged.
   expect(after.viewport).toBe(before.viewport);
-  // The spouse link endpoint that touched the card followed it by the same
-  // delta; the far end (Klara's side) stayed put.
-  const followed = after.spouse.some((l) =>
-    touchPoints.some(
-      (t) =>
-        endpointNear(l, t.x + 40, t.y + 50) && endpointNear(l, far.x, far.y),
+  // After the drag Otto's card overlaps Klara Schneider's box by more than
+  // the 40% skip limit, so their link hides (spouseLinkHidden) instead of
+  // drawing a diagonal: no straight line touches the dragged card any more,
+  // and no drawn spouse line is diagonal (same-row couples only).
+  expect(
+    after.spouse.some(
+      (l) =>
+        Math.abs(l.y1 - l.y2) > 0.01 ||
+        touchPoints.some((t) => endpointNear(l, t.x, t.y)),
     ),
-  );
-  expect(followed).toBe(true);
+  ).toBe(false);
   // After the drag the cursor is back to grab, and the drag did not select
   // (the person panel still shows Otto Weber).
   expect(

@@ -762,6 +762,43 @@ describe("familyBusPlan", () => {
     }
   });
 
+  it("keeps the bus strictly between the bounds on a zero-gap clamp", () => {
+    // P is alone in its row, child C is unaligned below it; drag C's row
+    // up so its top lands exactly on the parent's bottom edge — a
+    // zero-width row gap. The clamp must still land strictly between
+    // stubY and childTop.
+    const nodes = [mk("P", 0), mk("K", 0), mk("C", 1)];
+    const edges: KinshipEdge[] = [
+      { from: "C", to: "P", kind: "parent" },
+      { from: "P", to: "K", kind: "spouse" },
+    ];
+    const positioned = layout(nodes, edges);
+    const p = positioned.find((x) => x.node.id === "P")!;
+    const k = positioned.find((x) => x.node.id === "K")!;
+    // P and K are adjacent with one GAP_X between the boxes.
+    expect(p.x + NODE_W + GAP_X).toBe(k.x);
+    // Drag C sideways off P's column (so it is not a direct line) and up
+    // so its top lands inside the parents' box span: the stagger finds no
+    // in-gap offset and the clamp takes over.
+    const plan = familyBusPlan(
+      positioned.map((x) =>
+        x.node.id === "C"
+          ? { ...x, y: p.y + NODE_H / 2, x: p.x - 2 * COL_W }
+          : x,
+      ),
+      edges,
+    );
+    expect(plan.direct).toEqual([]);
+    expect(plan.buses).toHaveLength(1);
+    const bus = plan.buses[0];
+    expect(bus.stubY).toBe(p.y + NODE_H);
+    // The clamp keeps the bus strictly between its bounds even with the
+    // gap degenerate.
+    const childTop = Math.min(...bus.drops.map((d) => d.toY));
+    expect(bus.busY).toBeGreaterThan(Math.min(bus.stubY, childTop));
+    expect(bus.busY).toBeLessThan(Math.max(bus.stubY, childTop));
+  });
+
   it("leaves childless couples unrouted", () => {
     const nodes = [mk("D", 0), mk("E", 0)];
     const edges: KinshipEdge[] = [{ from: "D", to: "E", kind: "spouse" }];
@@ -890,11 +927,57 @@ describe("spouseLinkRoute", () => {
     }
   });
 
-  it("keeps a straight diagonal when no box is in the way", () => {
+  it("routes an elbow instead of a diagonal when the rows differ", () => {
+    // Different y, nothing in the way: the link is still never diagonal —
+    // only same-row couples get a straight line.
     const left = placed("A", 0, 100);
     const right = placed("B", 300, 0);
     const route = spouseLinkRoute(left, right, [left, right]);
-    expect(route.kind).toBe("straight");
+    expect(route.kind).toBe("elbow");
+    if (route.kind !== "elbow") return;
+    // Down the left box's bottom-center, across below both boxes, up the
+    // right box's bottom-center; clearance = max bottom edge + 12.
+    expect(route.points).toEqual([
+      { x: 100, y: 176 },
+      { x: 100, y: 188 },
+      { x: 400, y: 188 },
+      { x: 400, y: 76 },
+    ]);
+  });
+
+  it("drops the elbow run below a third box sitting under it", () => {
+    // Left (0,100), right (500,0): the default run at y=188 would cut
+    // through D at (250,160)-(450,236); the +40 clearance (run at y=216)
+    // still cuts it, so the +68 clearance (run at y=244) is the first clean.
+    const left = placed("A", 0, 100);
+    const right = placed("B", 500, 0);
+    const under = placed("D", 250, 160);
+    const route = spouseLinkRoute(left, right, [left, right, under]);
+    expect(route.kind).toBe("elbow");
+    if (route.kind !== "elbow") return;
+    expect(route.points).toEqual([
+      { x: 100, y: 176 },
+      { x: 100, y: 244 },
+      { x: 600, y: 244 },
+      { x: 600, y: 76 },
+    ]);
+  });
+
+  it("takes the first clean clearance when an earlier one is blocked", () => {
+    // +12 (run 188) cuts C (140–216); +40 (run 216) still cuts it; +68
+    // (run 244) is the first clean height.
+    const left = placed("A", 0, 100);
+    const right = placed("B", 500, 0);
+    const under = placed("C", 250, 140);
+    const route = spouseLinkRoute(left, right, [left, right, under]);
+    expect(route.kind).toBe("elbow");
+    if (route.kind !== "elbow") return;
+    expect(route.points).toEqual([
+      { x: 100, y: 176 },
+      { x: 100, y: 244 },
+      { x: 600, y: 244 },
+      { x: 600, y: 76 },
+    ]);
   });
 
   it("routes an elbow below the lower box when a third box blocks", () => {
@@ -917,12 +1000,15 @@ describe("spouseLinkRoute", () => {
   });
 
   it("excludes the endpoints' own boxes as obstacles", () => {
-    // The straight line necessarily touches the endpoints' own rects'
-    // side midpoints; only third boxes may trigger the elbow.
+    // Different rows: the elbow is expected, but a box overlapping the
+    // left box's own rect must not add intersections or shift the clearance.
     const left = placed("A", 0, 100);
     const right = placed("B", 300, 0);
-    const route = spouseLinkRoute(left, right, [left, right]);
-    expect(route.kind).toBe("straight");
+    const own = placed("C", 0, 100); // Same rect as the left spouse.
+    const plain = spouseLinkRoute(left, right, [left, right]);
+    const withOwn = spouseLinkRoute(left, right, [left, right, own]);
+    expect(plain.kind).toBe("elbow");
+    expect(withOwn).toEqual(plain);
   });
 });
 

@@ -36,6 +36,11 @@ const modePyramidBtn = document.querySelector<HTMLButtonElement>(
 )!;
 const personPanel = document.querySelector<HTMLElement>("#person-panel")!;
 const demoNotice = document.querySelector<HTMLElement>("#demo-notice")!;
+const treeLegend = document.querySelector<HTMLDetailsElement>("#tree-legend")!;
+
+// Phones: the floating legend would cover diagram cards, so it starts
+// collapsed; desktop keeps it open.
+treeLegend.open = !window.matchMedia("(max-width: 720px)").matches;
 
 let gedcom: GedcomData | null = null;
 let currentPlaces: MapPlace[] = [];
@@ -171,6 +176,18 @@ searchInput.addEventListener("input", () => {
   }
   if (matches.length === 0) {
     searchResults.append(statusLine("No matching people.", undefined));
+  }
+});
+
+// The dropdown also closes on Escape or a click anywhere else, so it never
+// stays open over the diagram.
+searchInput.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") searchResults.textContent = "";
+});
+document.addEventListener("click", (e) => {
+  const target = e.target as Node;
+  if (!searchResults.contains(target) && target !== searchInput) {
+    searchResults.textContent = "";
   }
 });
 

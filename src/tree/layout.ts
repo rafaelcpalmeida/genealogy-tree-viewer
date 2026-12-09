@@ -560,9 +560,18 @@ export function familyBusPlan(
         offset = candidate;
       }
     }
-    // No stagger offset fits the gap (a big drag can even invert it): clamp
-    // to the gap midpoint so the bus never sits on a node row.
-    bus.busY = anyInGap ? base + offset : (bus.stubY + childTopY) / 2;
+    // No stagger offset fits the gap (a big drag can even invert it, leaving
+    // zero or negative gap width): nudge the bus a pixel off both bounds so
+    // it stays strictly between them, never sitting on a node row.
+    const lo = Math.min(bus.stubY, childTopY);
+    const hi = Math.max(bus.stubY, childTopY);
+    const mid = (bus.stubY + childTopY) / 2;
+    bus.busY =
+      anyInGap
+        ? base + offset
+        : mid === lo || mid === hi
+          ? Math.min(lo + 1, hi - 1)
+          : mid;
     placed.push({ y: bus.busY, minX: bus.busMinX, maxX: bus.busMaxX });
   }
   return { direct, buses };
@@ -767,13 +776,44 @@ export type SpouseLinkRoute =
   | { kind: "elbow"; points: Point[] };
 
 /**
- * Spouse link routing between two placed nodes. Same row: the straight
- * horizontal link between the side midpoints. Different rows: straight as
- * well, unless that segment would cut through a third node's box — then an
- * elbow below the lower box: down the left box's bottom-center to a
- * clearance line (max bottom edge + SPOUSE_ELBOW_CLEARANCE), across, and up
- * the right box's bottom-center. The two endpoints' own boxes never count as
- * obstacles. Pure.
+ * Number of third-node rects the elbow's three segments (both risers and
+ * the horizontal run) intersect. Pure.
+ */
+function elbowIntersectionCount(
+  points: Point[],
+  others: PositionedNode[],
+): number {
+  let hits = 0;
+  for (const o of others) {
+    const rect: Box = { x: o.x, y: o.y, width: NODE_W, height: NODE_H };
+    for (let i = 0; i < points.length - 1; i++) {
+      if (
+        segmentIntersectsRect(
+          points[i].x,
+          points[i].y,
+          points[i + 1].x,
+          points[i + 1].y,
+          rect,
+        )
+      ) {
+        hits++;
+        break; // Count each blocking rect once, per its first hit.
+      }
+    }
+  }
+  return hits;
+}
+
+/**
+ * Spouse link routing between two placed nodes. Straight horizontal only
+ * when both boxes share the same y; every other case is a rounded elbow
+ * below the lower box (the links are never diagonal): down the left box's
+ * bottom-center, across at a clearance line, up the right box's
+ * bottom-center. The clearance tries SPOUSE_ELBOW_CLEARANCE above the max
+ * bottom edge, then +28 and +56 more, and takes the first height where
+ * neither riser nor the horizontal run intersects any third rect; with no
+ * clean height it takes the one with the fewest intersections. The two
+ * endpoints' own boxes never count as obstacles. Pure.
  */
 export function spouseLinkRoute(
   left: PositionedNode,
@@ -786,28 +826,25 @@ export function spouseLinkRoute(
     to: { x: right.x, y: right.y + NODE_H / 2 },
   };
   if (left.y === right.y) return straight;
-  const blocked = others.some(
-    (o) =>
-      o.node.id !== left.node.id &&
-      o.node.id !== right.node.id &&
-      segmentIntersectsRect(
-        straight.from.x,
-        straight.from.y,
-        straight.to.x,
-        straight.to.y,
-        { x: o.x, y: o.y, width: NODE_W, height: NODE_H },
-      ),
-  );
-  if (!blocked) return straight;
-  const clearY =
-    Math.max(left.y, right.y) + NODE_H + SPOUSE_ELBOW_CLEARANCE;
-  const points: Point[] = [
-    { x: left.x + NODE_W / 2, y: left.y + NODE_H },
-    { x: left.x + NODE_W / 2, y: clearY },
-    { x: right.x + NODE_W / 2, y: clearY },
-    { x: right.x + NODE_W / 2, y: right.y + NODE_H },
-  ];
-  return { kind: "elbow", points };
+  const baseY = Math.max(left.y, right.y) + NODE_H;
+  let best: Point[] = [];
+  let fewest = Infinity;
+  for (const extra of [0, 28, 56]) {
+    const clearY = baseY + SPOUSE_ELBOW_CLEARANCE + extra;
+    const points: Point[] = [
+      { x: left.x + NODE_W / 2, y: left.y + NODE_H },
+      { x: left.x + NODE_W / 2, y: clearY },
+      { x: right.x + NODE_W / 2, y: clearY },
+      { x: right.x + NODE_W / 2, y: right.y + NODE_H },
+    ];
+    const hits = elbowIntersectionCount(points, others);
+    if (hits === 0) return { kind: "elbow", points };
+    if (hits < fewest) {
+      fewest = hits;
+      best = points;
+    }
+  }
+  return { kind: "elbow", points: best };
 }
 
 interface Pt {

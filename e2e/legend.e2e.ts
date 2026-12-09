@@ -25,6 +25,9 @@ test("legend shows its five rows and toggles open and closed", async ({
   const legend = page.locator("#tree-legend");
   await expect(legend).toBeVisible();
   await expect(legend.locator("summary")).toHaveText("Legend");
+  // Desktop widths keep the legend open on load (phones collapse it; the
+  // mobile e2e covers that side).
+  await expect(legend).toHaveAttribute("open", "");
   await expect(legend.locator("li")).toHaveCount(5);
   for (const text of [
     "Root person",
