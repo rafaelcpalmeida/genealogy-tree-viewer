@@ -528,10 +528,12 @@ export function familyBusPlan(
     const childTopY = Math.min(...bus.drops.map((d) => d.toY));
     let offset = 0;
     let fewest = Infinity;
+    let anyInGap = false;
     for (const candidate of BUS_OFFSETS) {
       const y = base + candidate;
       // Keep the bus strictly inside the row gap.
       if (y <= bus.stubY || y >= childTopY) continue;
+      anyInGap = true;
       const overlaps = placed.filter(
         (p) =>
           p.y === y && p.minX < bus.busMaxX && bus.busMinX < p.maxX,
@@ -545,10 +547,108 @@ export function familyBusPlan(
         offset = candidate;
       }
     }
-    bus.busY = base + offset;
+    // No stagger offset fits the gap (a big drag can even invert it): clamp
+    // to the gap midpoint so the bus never sits on a node row.
+    bus.busY = anyInGap ? base + offset : (bus.stubY + childTopY) / 2;
     placed.push({ y: bus.busY, minX: bus.busMinX, maxX: bus.busMaxX });
   }
   return { direct, buses };
+}
+
+/** Axis-aligned rectangle in world units. */
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * True when the segment (x1,y1)–(x2,y2) overlaps the rect with positive
+ * length (through the interior or along an edge). A single-point touch,
+ * e.g. grazing a corner, is not an intersection. Liang–Barsky clipping;
+ * pure.
+ */
+export function segmentIntersectsRect(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  rect: Box,
+): boolean {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  let t0 = 0;
+  let t1 = 1;
+  // clip(p, q): reject when the segment misses, else shrink [t0, t1].
+  const clip = (p: number, q: number): boolean => {
+    if (p === 0) return q >= 0;
+    const r = q / p;
+    if (p < 0) {
+      if (r > t1) return false;
+      if (r > t0) t0 = r;
+    } else {
+      if (r < t0) return false;
+      if (r < t1) t1 = r;
+    }
+    return true;
+  };
+  if (!clip(-dx, x1 - rect.x)) return false;
+  if (!clip(dx, rect.x + rect.width - x1)) return false;
+  if (!clip(-dy, y1 - rect.y)) return false;
+  if (!clip(dy, rect.y + rect.height - y1)) return false;
+  return t0 < t1;
+}
+
+/** Vertical clearance below the lower spouse box for an elbow link. */
+export const SPOUSE_ELBOW_CLEARANCE = 12;
+
+export type SpouseLinkRoute =
+  | { kind: "straight"; from: Point; to: Point }
+  | { kind: "elbow"; points: Point[] };
+
+/**
+ * Spouse link routing between two placed nodes. Same row: the straight
+ * horizontal link between the side midpoints. Different rows: straight as
+ * well, unless that segment would cut through a third node's box — then an
+ * elbow below the lower box: down the left box's bottom-center to a
+ * clearance line (max bottom edge + SPOUSE_ELBOW_CLEARANCE), across, and up
+ * the right box's bottom-center. The two endpoints' own boxes never count as
+ * obstacles. Pure.
+ */
+export function spouseLinkRoute(
+  left: PositionedNode,
+  right: PositionedNode,
+  others: PositionedNode[],
+): SpouseLinkRoute {
+  const straight: SpouseLinkRoute = {
+    kind: "straight",
+    from: { x: left.x + NODE_W, y: left.y + NODE_H / 2 },
+    to: { x: right.x, y: right.y + NODE_H / 2 },
+  };
+  if (left.y === right.y) return straight;
+  const blocked = others.some(
+    (o) =>
+      o.node.id !== left.node.id &&
+      o.node.id !== right.node.id &&
+      segmentIntersectsRect(
+        straight.from.x,
+        straight.from.y,
+        straight.to.x,
+        straight.to.y,
+        { x: o.x, y: o.y, width: NODE_W, height: NODE_H },
+      ),
+  );
+  if (!blocked) return straight;
+  const clearY =
+    Math.max(left.y, right.y) + NODE_H + SPOUSE_ELBOW_CLEARANCE;
+  const points: Point[] = [
+    { x: left.x + NODE_W / 2, y: left.y + NODE_H },
+    { x: left.x + NODE_W / 2, y: clearY },
+    { x: right.x + NODE_W / 2, y: clearY },
+    { x: right.x + NODE_W / 2, y: right.y + NODE_H },
+  ];
+  return { kind: "elbow", points };
 }
 
 interface Pt {
