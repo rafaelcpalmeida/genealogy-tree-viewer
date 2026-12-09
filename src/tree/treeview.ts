@@ -1,12 +1,14 @@
 import type { GedcomData } from "../gedcom";
 import type { KinshipDiagram, KinshipRole } from "./kinship";
 import {
+  EDGE_CORNER_R,
   GAP_X,
   NODE_H,
   NODE_W,
   familyBusPlan,
   layout,
   pyramidFamilyLayout,
+  roundedPath,
   type PositionedNode,
 } from "./layout";
 
@@ -372,6 +374,13 @@ export function renderTree(
       );
     }
     const BUS_CAP_LEN = 8;
+    const edgePath = (d: string) =>
+      el("path", {
+        d,
+        fill: "none",
+        stroke: EDGE_STROKE,
+        "stroke-width": EDGE_WIDTH,
+      });
     for (const bus of busPlan.buses) {
       const line = (
         x1: number,
@@ -390,10 +399,52 @@ export function renderTree(
           "stroke-width": EDGE_WIDTH,
           ...extra,
         });
-      edgeLayer.append(line(bus.stubX, bus.stubY, bus.stubX, bus.busY));
+      // Rounded elbows: where the stub meets the bus at a bus end, or a
+      // drop leaves the bus, the 90° bend becomes a small quadratic
+      // curve. The stub and drop lines stop short of the bend; the bus
+      // horizontal stays full-length underneath.
+      const stubAtEnd =
+        (bus.stubX === bus.busMinX || bus.stubX === bus.busMaxX) &&
+        bus.busMinX !== bus.busMaxX;
+      const stubEndY = stubAtEnd ? bus.busY - EDGE_CORNER_R : bus.busY;
+      edgeLayer.append(line(bus.stubX, bus.stubY, bus.stubX, stubEndY));
       edgeLayer.append(line(bus.busMinX, bus.busY, bus.busMaxX, bus.busY));
+      if (stubAtEnd) {
+        const dir = bus.stubX === bus.busMinX ? 1 : -1;
+        edgeLayer.append(
+          edgePath(
+            roundedPath(
+              [
+                { x: bus.stubX, y: stubEndY },
+                { x: bus.stubX, y: bus.busY },
+                { x: bus.stubX + dir * EDGE_CORNER_R, y: bus.busY },
+              ],
+              EDGE_CORNER_R,
+            ),
+          ),
+        );
+      }
       for (const drop of bus.drops) {
-        edgeLayer.append(line(drop.x, bus.busY, drop.x, drop.toY));
+        if (drop.x === bus.stubX || bus.busMinX === bus.busMaxX) {
+          // Straight through the bus: no elbow to round.
+          edgeLayer.append(line(drop.x, bus.busY, drop.x, drop.toY));
+          continue;
+        }
+        // Curve approaches the drop from the stub's side of the bend.
+        const fromX = drop.x + (bus.stubX > drop.x ? EDGE_CORNER_R : -EDGE_CORNER_R);
+        edgeLayer.append(
+          edgePath(
+            roundedPath(
+              [
+                { x: fromX, y: bus.busY },
+                { x: drop.x, y: bus.busY },
+                { x: drop.x, y: bus.busY + EDGE_CORNER_R },
+              ],
+              EDGE_CORNER_R,
+            ),
+          ),
+        );
+        edgeLayer.append(line(drop.x, bus.busY + EDGE_CORNER_R, drop.x, drop.toY));
       }
       // End caps: short downward ticks at both bus ends, so buses sharing a
       // height read as separate brackets instead of one continuous line.

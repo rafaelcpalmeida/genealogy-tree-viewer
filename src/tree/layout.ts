@@ -7,6 +7,45 @@ export const GAP_X = 24;
 export const GAP_Y = 80;
 export const COL_W = NODE_W + GAP_X;
 export const ROW_H = NODE_H + GAP_Y;
+/** Corner radius for rounded elbows on diagram connector lines. */
+export const EDGE_CORNER_R = 8;
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/**
+ * SVG path through the points with endpoints unchanged and each interior
+ * corner replaced by a quadratic curve of up to `radius`, clamped to half
+ * of each adjacent segment so short segments never invert. Collinear or
+ * degenerate points stay sharp (plain polyline, no curve).
+ */
+export function roundedPath(points: Point[], radius: number): string {
+  if (points.length === 0) return "";
+  let d = `M ${points[0].x} ${points[0].y}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const prev = points[i - 1];
+    const cur = points[i];
+    const next = points[i + 1];
+    const inLen = Math.hypot(cur.x - prev.x, cur.y - prev.y);
+    const outLen = Math.hypot(next.x - cur.x, next.y - cur.y);
+    const cross = (cur.x - prev.x) * (next.y - cur.y) - (cur.y - prev.y) * (next.x - cur.x);
+    if (inLen === 0 || outLen === 0 || Math.abs(cross) < 1e-9) {
+      d += ` L ${cur.x} ${cur.y}`;
+      continue;
+    }
+    const r = Math.min(radius, inLen / 2, outLen / 2);
+    const inX = cur.x + ((prev.x - cur.x) / inLen) * r;
+    const inY = cur.y + ((prev.y - cur.y) / inLen) * r;
+    const outX = cur.x + ((next.x - cur.x) / outLen) * r;
+    const outY = cur.y + ((next.y - cur.y) / outLen) * r;
+    d += ` L ${inX} ${inY} Q ${cur.x} ${cur.y} ${outX} ${outY}`;
+  }
+  const last = points[points.length - 1];
+  d += ` L ${last.x} ${last.y}`;
+  return d;
+}
 
 export interface PositionedNode {
   node: KinshipNode;
