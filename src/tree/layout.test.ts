@@ -9,11 +9,13 @@ import {
   NODE_H,
   NODE_W,
   ROW_H,
+  EDGE_CORNER_R,
   countEdgeCrossings,
   familyBusPlan,
   layout,
   pyramidFamilyLayout,
   pyramidLayout,
+  roundedPath,
   type PositionedNode,
 } from "./layout";
 
@@ -761,6 +763,62 @@ describe("familyBusPlan", () => {
     const plan = familyBusPlan(positioned, edges);
     expect(plan.direct).toEqual([]);
     expect(plan.buses).toEqual([]);
+  });
+});
+
+describe("roundedPath", () => {
+  it("preserves the endpoints exactly", () => {
+    const d = roundedPath(
+      [
+        { x: 10, y: 20 },
+        { x: 10, y: 60 },
+        { x: 90, y: 60 },
+      ],
+      EDGE_CORNER_R,
+    );
+    expect(d.startsWith("M 10 20")).toBe(true);
+    expect(d.endsWith("L 90 60")).toBe(true);
+  });
+
+  it("replaces one interior corner with exactly one curve", () => {
+    const d = roundedPath(
+      [
+        { x: 0, y: 0 },
+        { x: 0, y: 100 },
+        { x: 100, y: 100 },
+      ],
+      EDGE_CORNER_R,
+    );
+    expect(d.match(/Q/g)).toHaveLength(1);
+    // The curve leaves the corner 8px short on both segments.
+    expect(d).toContain("L 0 92 Q 0 100 8 100");
+  });
+
+  it("clamps the radius to half of a short segment", () => {
+    // 5px incoming segment with radius 8 clamps to 2.5.
+    const d = roundedPath(
+      [
+        { x: 0, y: 0 },
+        { x: 5, y: 0 },
+        { x: 5, y: 10 },
+      ],
+      8,
+    );
+    expect(d.match(/Q/g)).toHaveLength(1);
+    expect(d).toContain("L 2.5 0 Q 5 0 5 2.5");
+  });
+
+  it("keeps collinear points as a plain polyline", () => {
+    const d = roundedPath(
+      [
+        { x: 0, y: 0 },
+        { x: 5, y: 0 },
+        { x: 10, y: 0 },
+      ],
+      EDGE_CORNER_R,
+    );
+    expect(d).toBe("M 0 0 L 5 0 L 10 0");
+    expect(d).not.toContain("Q");
   });
 });
 
