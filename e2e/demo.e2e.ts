@@ -22,7 +22,9 @@ test("the demo tree loads without a file: notice, markers, search and tree", asy
   await waitUntilGeocoded(page);
 
   // The e2e fixture resolves only Berlin and Paris; the demo's Vienna, Rome
-  // and Preßburg rows stay unresolved, which is fine here.
+  // and Preßburg rows stay unresolved, which is fine here. The places list
+  // lives on the Map tab; the demo cold-opens on the Tree.
+  await page.click("#tab-map");
   await expect(markerCount(page)).toHaveCount(2);
   await expect(
     page.locator('#places-list li[data-status="warn"]', {
@@ -30,19 +32,22 @@ test("the demo tree loads without a file: notice, markers, search and tree", asy
     }),
   ).toBeVisible();
 
-  // The Tree tab starts disabled; picking a person from the toolbar search
-  // enables it and opens the tree. Diagram mode is the clean blood-line
-  // spine: Grete Berger's root, 4 ancestors (I6, I10 and I6's parents I1/I2),
-  // 4 siblings (I16/I37 plus the half-siblings I21/I22 from her father's
-  // second marriage), 2 descendants (I27/I28) and 2 spouses (I14 and I13).
+  // The demo cold-opens on the Tree tab with the demo tree (Thomas Weber's
+  // blood line, 13 nodes) already drawn. Picking a person from the toolbar
+  // search re-roots it. Diagram mode is the clean blood-line spine: Grete
+  // Berger's root, 4 ancestors (I6, I10 and I6's parents I1/I2), 4 siblings
+  // (I16/I37 plus the half-siblings I21/I22 from her father's second
+  // marriage), 2 descendants (I27/I28) and 2 spouses (I14 and I13).
   // In-laws and cousins are not drawn; the pyramid view keeps them.
-  await expect(page.locator("#tab-tree")).toBeDisabled();
+  await expect(page.locator("#tab-tree")).toBeEnabled();
+  await expect(
+    page.locator('#tree-container g[role="button"]'),
+  ).toHaveCount(13);
   await page.locator("#person-search").fill("Grete Berger");
   await page
     .locator("#search-results button")
     .filter({ hasText: "Grete Berger" })
     .click();
-  await expect(page.locator("#tab-tree")).toBeEnabled();
   await expect(page.locator("#tree-panel")).toBeVisible();
   await expect(
     page.locator('#tree-container g[role="button"]'),

@@ -50,6 +50,8 @@ test("a manual fix persists across reload and skips Nominatim", async ({
 
   // Reload: the fix is reapplied from localStorage without a new request.
   await page.reload();
+  // The demo cold-opens on the Tree tab; the places list lives on the Map.
+  await page.click("#tab-map");
   // Let the startup demo finish geocoding first: wait for its "Geocoding…"
   // row (added synchronously at load) to clear, so its queries land in the
   // baseline instead of mixing into the fixture's.

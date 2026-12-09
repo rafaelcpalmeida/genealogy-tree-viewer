@@ -10,6 +10,8 @@ import {
   NODE_W,
   ROW_H,
   EDGE_CORNER_R,
+  busEdgeSegments,
+  cornerRadius,
   countEdgeCrossings,
   familyBusPlan,
   layout,
@@ -919,6 +921,115 @@ describe("spouseLinkRoute", () => {
     const right = placed("B", 300, 0);
     const route = spouseLinkRoute(left, right, [left, right]);
     expect(route.kind).toBe("straight");
+  });
+});
+
+describe("busEdgeSegments", () => {
+  const mk = (id: string, generation: number): KinshipNode => ({
+    id,
+    person: person(id),
+    generation,
+    role: "spouse",
+  });
+
+  // A couple with two children: one bus, two drops, stub mid-span.
+  function coupleBus() {
+    const nodes = [mk("A", 0), mk("B", 0), mk("C1", 1), mk("C2", 1)];
+    const edges: KinshipEdge[] = [
+      { from: "A", to: "B", kind: "spouse" },
+      { from: "C1", to: "A", kind: "parent" },
+      { from: "C1", to: "B", kind: "parent" },
+      { from: "C2", to: "A", kind: "parent" },
+      { from: "C2", to: "B", kind: "parent" },
+    ];
+    return familyBusPlan(layout(nodes, edges), edges).buses[0];
+  }
+
+  it("starts every drop curve exactly on the bus and ends the riser there", () => {
+    const bus = coupleBus();
+    const segments = busEdgeSegments(bus);
+    const curves = segments.filter((s) => s.kind === "curve");
+    const lines = segments.filter((s) => s.kind === "line");
+    // One curve per drop; the stub is mid-span, so no stub curve.
+    expect(curves).toHaveLength(2);
+    for (const drop of bus.drops) {
+      const curve = curves.find(
+        (s) => s.kind === "curve" && s.points[1].x === drop.x,
+      );
+      expect(curve).toBeDefined();
+      if (!curve || curve.kind !== "curve") continue;
+      // The curve begins on the bus: no gap between riser and bus.
+      expect(curve.points[0].y).toBe(bus.busY);
+      expect(curve.points[1].y).toBe(bus.busY);
+      // The rendered curve's quadratic ends exactly where the straight
+      // riser starts: roundedPath's clamped radius, computed the same way.
+      const outLen = Math.abs(drop.toY - bus.busY);
+      const r = cornerRadius(EDGE_CORNER_R, outLen, EDGE_CORNER_R);
+      const sign = drop.toY > bus.busY ? 1 : -1;
+      const d = roundedPath(curve.points, EDGE_CORNER_R);
+      expect(d).toContain(
+        `Q ${drop.x} ${bus.busY} ${drop.x} ${bus.busY + sign * r}`,
+      );
+      const riser = lines.find(
+        (s) =>
+          s.kind === "line" &&
+          s.x1 === drop.x &&
+          s.x2 === drop.x &&
+          Math.abs(s.y1 - (bus.busY + sign * r)) < 1e-9 &&
+          s.y2 === drop.toY,
+      );
+      expect(riser).toBeDefined();
+    }
+  });
+
+  it("keeps an inverted bus in the gap and ends every vertical at an edge or cap", () => {
+    // A dragged child sits above its parent: stubY > child top, so the gap
+    // inverts. The bus stays strictly inside the gap between the rows, the
+    // stub attaches at the parent's top edge and the drop at the child's
+    // bottom edge; no vertical dangles.
+    const positioned: PositionedNode[] = [
+      { node: mk("P", 2), x: 0, y: 200 },
+      { node: mk("C", 0), x: 300, y: 0 },
+    ];
+    const edges: KinshipEdge[] = [{ from: "C", to: "P", kind: "parent" }];
+    const bus = familyBusPlan(positioned, edges).buses[0];
+    const segments = busEdgeSegments(bus);
+    const childBottom = NODE_H; // child at y 0
+    const parentTop = 200;
+    // The bus stays strictly inside the gap between the two rows.
+    expect(bus.busY).toBeGreaterThan(childBottom);
+    expect(bus.busY).toBeLessThan(parentTop);
+
+    const curves = segments.filter((s) => s.kind === "curve");
+    // Both curves begin on the bus, and reach the facing box edges.
+    for (const s of curves) {
+      if (s.kind !== "curve") continue;
+      expect(s.points[0].y).toBe(bus.busY);
+    }
+    const curveEnds = curves.map((s) =>
+      s.kind === "curve" ? s.points[s.points.length - 1].y : NaN,
+    );
+    expect(curveEnds).toContain(parentTop); // stub reaches the parent's top
+    expect(curveEnds).toContain(childBottom); // drop reaches the child's bottom
+
+    // Every drawn vertical line stays at the bus on one end and ends at a
+    // box edge or the 8px cap on the other.
+    const boxEdges = [0, childBottom, parentTop, parentTop + NODE_H];
+    const verticals = segments.filter(
+      (s) => s.kind === "line" && s.x1 === s.x2,
+    );
+    expect(verticals.length).toBeGreaterThanOrEqual(3); // stub, drop, caps
+    for (const s of verticals) {
+      if (s.kind !== "line") continue;
+      const [lo, hi] = [Math.min(s.y1, s.y2), Math.max(s.y1, s.y2)];
+      const nearBus = (y: number) =>
+        Math.abs(y - bus.busY) <= EDGE_CORNER_R + 1e-9;
+      expect(nearBus(lo) || nearBus(hi)).toBe(true);
+      const far = nearBus(lo) ? hi : lo;
+      const isEdge = boxEdges.some((y) => Math.abs(far - y) < 1e-9);
+      const isCap = Math.abs(far - (bus.busY + 8)) < 1e-9;
+      expect(isEdge || isCap).toBe(true);
+    }
   });
 });
 

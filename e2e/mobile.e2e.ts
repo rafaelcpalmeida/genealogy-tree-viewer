@@ -9,6 +9,19 @@ test.beforeEach(async ({ page }) => {
   await waitUntilGeocoded(page);
 });
 
+test("search input and tab buttons are at least 44px tall", async ({
+  page,
+}) => {
+  const searchBox = await page.locator("#person-search").boundingBox();
+  expect(searchBox).not.toBeNull();
+  expect(searchBox!.height).toBeGreaterThanOrEqual(44);
+  for (const id of ["#tab-map", "#tab-tree"]) {
+    const box = await page.locator(id).boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+  }
+});
+
 /** No horizontal scrolling: content fits the viewport width. */
 async function expectNoHorizontalScroll(page: Page) {
   const scrollWidth = await page.evaluate(
@@ -21,6 +34,8 @@ async function expectNoHorizontalScroll(page: Page) {
 test("map tab: no horizontal scroll and places list below the map", async ({
   page,
 }) => {
+  // The demo cold-opens on the Tree tab; switch to the Map first.
+  await page.click("#tab-map");
   await expectNoHorizontalScroll(page);
 
   // The header must stay compact so the panels keep the vertical budget.

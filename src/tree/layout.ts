@@ -16,6 +16,19 @@ export interface Point {
 }
 
 /**
+ * The radius roundedPath actually uses at a corner whose adjacent segment
+ * lengths are inLen and outLen. Callers that draw the straight portion of a
+ * rounded bend use this so the straight starts exactly where the curve ends.
+ */
+export function cornerRadius(
+  inLen: number,
+  outLen: number,
+  radius: number,
+): number {
+  return Math.min(radius, inLen / 2, outLen / 2);
+}
+
+/**
  * SVG path through the points with endpoints unchanged and each interior
  * corner replaced by a quadratic curve of up to `radius`, clamped to half
  * of each adjacent segment so short segments never invert. Collinear or
@@ -35,7 +48,7 @@ export function roundedPath(points: Point[], radius: number): string {
       d += ` L ${cur.x} ${cur.y}`;
       continue;
     }
-    const r = Math.min(radius, inLen / 2, outLen / 2);
+    const r = cornerRadius(inLen, outLen, radius);
     const inX = cur.x + ((prev.x - cur.x) / inLen) * r;
     const inY = cur.y + ((prev.y - cur.y) / inLen) * r;
     const outX = cur.x + ((next.x - cur.x) / outLen) * r;
@@ -553,6 +566,128 @@ export function familyBusPlan(
     placed.push({ y: bus.busY, minX: bus.busMinX, maxX: bus.busMaxX });
   }
   return { direct, buses };
+}
+
+/**
+ * One drawn primitive of a bus route: a straight line or the three points a
+ * rounded corner curve is built from (fed to roundedPath unchanged).
+ */
+export type BusEdgeSegment =
+  | { kind: "line"; x1: number; y1: number; x2: number; y2: number; cap?: boolean }
+  | { kind: "curve"; points: Point[] };
+
+const BUS_CAP_LEN = 8;
+
+/**
+ * Drawing primitives for one bus route: the stub, the bus horizontal, the
+ * drops and the 8px end caps. Every straight portion starts exactly where
+ * its rounded curve ends (the radius is clamped like roundedPath does), so
+ * no bend leaves a gap. Each vertical touches the box edge facing the bus:
+ * normally the parent's bottom and the child's top; an inverted drag (the
+ * child row above the stub row) flips the stub to the parent's top edge and
+ * the drops to the child's bottom edges, keeping the bus strictly inside the
+ * row gap. Pure.
+ */
+export function busEdgeSegments(bus: FamilyBusRoute): BusEdgeSegment[] {
+  const R = EDGE_CORNER_R;
+  const childTop = Math.min(...bus.drops.map((d) => d.toY));
+  const inverted = childTop < bus.stubY;
+  // The stub touches the parent edge facing the bus; when the gap inverts
+  // that is the parent's top edge.
+  const stubTopY = inverted ? bus.stubY - NODE_H : bus.stubY;
+  const stubAtEnd =
+    (bus.stubX === bus.busMinX || bus.stubX === bus.busMaxX) &&
+    bus.busMinX !== bus.busMaxX;
+  const segments: BusEdgeSegment[] = [];
+  const line = (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    cap = false,
+  ) => segments.push({ kind: "line", x1, y1, x2, y2, cap });
+
+  // A stub only exists when the bus sits on the far side of the parent edge
+  // it touches; a drag that pushes the bus into the parent's own box span
+  // leaves the bus and drops drawn, without a stub (logged limit).
+  const stubUsable = inverted ? stubTopY > bus.busY : bus.busY > stubTopY;
+  if (stubAtEnd && stubUsable) {
+    // The corner sits at the bus end: the curve leaves the bus on the
+    // interior side and turns toward the stub. The curve gets the full
+    // stub length, so roundedPath's own clamp decides the radius and the
+    // straight portion starts exactly where the curve ends.
+    const dir = bus.stubX === bus.busMinX ? 1 : -1;
+    const stubLen = Math.abs(bus.busY - stubTopY);
+    const r = cornerRadius(stubLen, R, R);
+    if (inverted) {
+      // Bus above, stub below: the curve turns down from the bus, then the
+      // straight stub runs down to the parent's top edge.
+      segments.push({
+        kind: "curve",
+        points: [
+          { x: bus.stubX + dir * R, y: bus.busY },
+          { x: bus.stubX, y: bus.busY },
+          { x: bus.stubX, y: stubTopY },
+        ],
+      });
+      if (stubTopY > bus.busY + r) line(bus.stubX, bus.busY + r, bus.stubX, stubTopY);
+    } else {
+      // Bus below, stub above: the straight stub runs down to the bend, the
+      // curve turns onto the bus.
+      if (bus.busY - r > stubTopY) line(bus.stubX, stubTopY, bus.stubX, bus.busY - r);
+      segments.push({
+        kind: "curve",
+        points: [
+          { x: bus.stubX, y: stubTopY },
+          { x: bus.stubX, y: bus.busY },
+          { x: bus.stubX + dir * R, y: bus.busY },
+        ],
+      });
+    }
+  } else if (stubUsable) {
+    // The stub meets the bus mid-span: one straight vertical, no bend.
+    line(
+      bus.stubX,
+      Math.min(stubTopY, bus.busY),
+      bus.stubX,
+      Math.max(stubTopY, bus.busY),
+    );
+  }
+  // The bus horizontal stays full-length underneath everything.
+  line(bus.busMinX, bus.busY, bus.busMaxX, bus.busY);
+
+  for (const drop of bus.drops) {
+    // The drop touches the child edge facing the bus: normally the top,
+    // the bottom when the child sits above the bus.
+    const dropEndY = drop.toY < bus.busY ? drop.toY + NODE_H : drop.toY;
+    if (drop.x === bus.stubX || bus.busMinX === bus.busMaxX) {
+      // Straight through the bus: no elbow to round.
+      line(drop.x, bus.busY, drop.x, dropEndY);
+      continue;
+    }
+    // The curve approaches the drop from the stub's side of the bend. It
+    // gets the full riser length, so roundedPath's own clamp decides the
+    // radius and the straight riser starts exactly where the curve ends.
+    const fromX = drop.x + (bus.stubX > drop.x ? R : -R);
+    const outLen = Math.abs(dropEndY - bus.busY);
+    const r = cornerRadius(R, outLen, R);
+    const sign = dropEndY > bus.busY ? 1 : -1;
+    segments.push({
+      kind: "curve",
+      points: [
+        { x: fromX, y: bus.busY },
+        { x: drop.x, y: bus.busY },
+        { x: drop.x, y: dropEndY },
+      ],
+    });
+    if (outLen > r) line(drop.x, bus.busY + sign * r, drop.x, dropEndY);
+  }
+
+  // End caps: short ticks at both bus ends, so buses sharing a height read
+  // as separate brackets instead of one continuous line.
+  line(bus.busMinX, bus.busY, bus.busMinX, bus.busY + BUS_CAP_LEN, true);
+  line(bus.busMaxX, bus.busY, bus.busMaxX, bus.busY + BUS_CAP_LEN, true);
+  return segments;
 }
 
 /** Axis-aligned rectangle in world units. */

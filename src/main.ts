@@ -47,7 +47,12 @@ let loadCount = 0;
 let currentRootId: string | null = null;
 let treeMode: TreeMode = "diagram";
 
-async function loadGedcom(text: string): Promise<void> {
+// The demo's cold-open root (Thomas Weber's blood line, the tree the core
+// stage examined). The tree is the moment: the demo opens on the Tree tab
+// instead of waiting for a selection.
+const DEMO_ROOT_ID = "I9";
+
+async function loadGedcom(text: string, isDemo = false): Promise<void> {
   const load = ++loadCount;
 
   gedcom = parseGedcom(text);
@@ -56,10 +61,18 @@ async function loadGedcom(text: string): Promise<void> {
   personPanel.textContent = "";
   searchInput.value = "";
   searchResults.textContent = "";
-  // The Tree tab stays gated on person selection; a new file resets to it.
+  // For user files the Tree tab stays gated on person selection; a new
+  // file resets to the map.
   tabTreeBtn.disabled = true;
   currentRootId = null;
   showTab("map");
+  // Demo cold open: draw the tree immediately, without waiting for the
+  // map's geocoding, so the tree reads cleanly on first open.
+  if (isDemo) {
+    tabTreeBtn.disabled = false;
+    showTab("tree");
+    drawTree(DEMO_ROOT_ID);
+  }
   const groups = groupPlaces(collectPlaces(gedcom));
 
   listEl.textContent = "";
@@ -98,7 +111,7 @@ fileInput.addEventListener("change", async () => {
 });
 
 // Built-in demo tree: show a visualization before the user picks a file.
-void loadGedcom(demoGed);
+void loadGedcom(demoGed, true);
 
 // Tabs
 tabMapBtn.addEventListener("click", () => showTab("map"));
