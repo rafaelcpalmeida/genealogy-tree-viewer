@@ -4,6 +4,7 @@ import { NODE_W, familyBusPlan, type PositionedNode } from "./layout";
 import {
   MAX_SCALE,
   MIN_SCALE,
+  PHONE_OPEN_SCALE,
   applyOffsets,
   fitTransform,
   initialTransform,
@@ -216,34 +217,48 @@ describe("fitTransform", () => {
 describe("initialTransform", () => {
   const root = { x: 100, y: 200, width: 200, height: 76 };
 
-  it("centres the root at scale 1 on non-phone widths", () => {
-    const t = initialTransform([root], root, 800, 600, false);
-    expect(t).toEqual({ scale: 1, x: 800 / 2 - 200, y: 600 / 2 - 238 });
+  it("opens phones at a readable 0.9 scale centred on the root", () => {
+    const t = initialTransform([root], root, 390, 844, true);
+    expect(t.scale).toBe(PHONE_OPEN_SCALE);
+    expect(t.scale).toBeGreaterThanOrEqual(0.75);
+    // The root card's centre lands in the middle of the viewport.
+    expect(t.x + (root.x + 100) * t.scale).toBeCloseTo(390 / 2, 9);
+    expect(t.y + (root.y + 38) * t.scale).toBeCloseTo(844 / 2, 9);
   });
 
-  it("never upscales the centred root view past scale 1", () => {
-    const t = initialTransform([root], root, 2000, 1400, false);
-    expect(t.scale).toBe(1);
-  });
-
-  it("fits the whole spine on phones, capped at scale 1", () => {
-    // A five-row spine: taller than the phone viewport, so the fit scale
-    // drops below 1 and every rect stays inside the container.
-    const rects = Array.from({ length: 5 }, (_, i) => ({
+  it("fits the whole tree on desktop, capped at scale 1", () => {
+    // An eight-row spine taller than a 1440x900 viewport: the fit scale
+    // drops below 1 so no row is cut, and the whole spine stays inside.
+    const rects = Array.from({ length: 8 }, (_, i) => ({
       x: 0,
       y: i * 156,
       width: 200,
       height: 76,
     }));
-    const t = initialTransform(rects, rects[2], 390, 600, true);
+    const t = initialTransform(rects, rects[4], 1440, 900, false);
     expect(t.scale).toBeLessThan(1);
-    // Whole spine visible: top above 0, bottom below the container height.
-    expect(t.y + 0 * t.scale).toBeGreaterThanOrEqual(0);
-    expect(t.y + (4 * 156 + 76) * t.scale).toBeLessThanOrEqual(600);
+    expect(t.y).toBeGreaterThanOrEqual(0);
+    expect(t.y + (7 * 156 + 76) * t.scale).toBeLessThanOrEqual(900);
   });
 
-  it("falls back to the identity transform without a root off-phone", () => {
+  it("never upscales the desktop fit past scale 1", () => {
+    const t = initialTransform([root], root, 2000, 1400, false);
+    expect(t.scale).toBe(1);
+    // Small tree, big viewport: the rect ends up centred by the fit.
+    expect(t.x + (root.x + 100)).toBeCloseTo(2000 / 2, 9);
+    expect(t.y + (root.y + 38)).toBeCloseTo(1400 / 2, 9);
+  });
+
+  it("falls back to the fit when there are no rects", () => {
     expect(initialTransform([], null, 800, 600, false)).toEqual({
+      x: 0,
+      y: 0,
+      scale: 1,
+    });
+  });
+
+  it("falls back to the fit on phones without a root", () => {
+    expect(initialTransform([], null, 390, 844, true)).toEqual({
       x: 0,
       y: 0,
       scale: 1,

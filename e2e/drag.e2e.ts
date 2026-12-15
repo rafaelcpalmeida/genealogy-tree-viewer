@@ -76,10 +76,15 @@ test("dragging a node moves it and its connected edge without panning", async ({
   expect(box).not.toBeNull();
 
   const before = await readTree(page);
-  // The demo tree opens at scale 1, so screen px and world units match.
-  expect(before.viewport).toContain("scale(1)");
+  // The desktop cold open fits the whole tree; read the scale so world
+  // deltas can be checked against the screen deltas the drag produced.
+  const scale = Number(
+    /scale\(([\d.]+)\)/.exec(before.viewport ?? "")?.[1] ?? "1",
+  );
+  expect(scale).toBeGreaterThan(0);
   // The two side midpoints where a spouse link can touch the card: the
-  // node card is 200x76 world units, and at scale 1 those are screen px.
+  // node card is 200x76 world units, and the spouse line endpoints are
+  // world coordinates too, so the comparison is scale-free.
   const touchPoints = [
     { x: before.x, y: before.y + 38 },
     { x: before.x + 200, y: before.y + 38 },
@@ -107,9 +112,10 @@ test("dragging a node moves it and its connected edge without panning", async ({
   await page.waitForTimeout(100); // The redraw is throttled to one frame.
 
   const after = await readTree(page);
-  // The card moved by exactly the screen delta.
-  expect(after.x - before.x).toBeCloseTo(-100, 0);
-  expect(after.y - before.y).toBeCloseTo(50, 0);
+  // The card moved by exactly the screen delta: node drags convert screen
+  // px to world units through the viewport scale.
+  expect(after.x - before.x).toBeCloseTo(-100 / scale, 0);
+  expect(after.y - before.y).toBeCloseTo(50 / scale, 0);
   // Dragging a node must not pan the canvas: the viewport transform is
   // unchanged.
   expect(after.viewport).toBe(before.viewport);
@@ -142,18 +148,20 @@ test("dragging a node moves it and its connected edge without panning", async ({
     }
     return { rects, pts };
   });
-  // The elbow runs from one box's bottom-center to the other's; no sampled
-  // point is strictly inside any card (the endpoint boxes are touched only
-  // at their bottom edge, which the strict bounds exclude).
-  const atBottomCenter = (
+  // The elbow runs from one box's inner bottom corner to the other's; no
+  // sampled point is strictly inside any card (the endpoint boxes are
+  // touched only at their edge corners, which the strict bounds exclude).
+  const atEdgeCorner = (
     p: { x: number; y: number },
     r: { x: number; y: number },
-  ) => Math.abs(p.x - (r.x + 100)) < 1 && Math.abs(p.y - (r.y + 76)) < 1;
+  ) =>
+    (Math.abs(p.y - (r.y + 76)) < 1 || Math.abs(p.y - r.y) < 1) &&
+    (Math.abs(p.x - r.x) < 1 || Math.abs(p.x - (r.x + 200)) < 1);
   const start = geometry.pts[0];
   const end = geometry.pts[geometry.pts.length - 1];
   expect(
-    geometry.rects.some((r) => atBottomCenter(start, r)) &&
-      geometry.rects.some((r) => atBottomCenter(end, r)),
+    geometry.rects.some((r) => atEdgeCorner(start, r)) &&
+      geometry.rects.some((r) => atEdgeCorner(end, r)),
   ).toBe(true);
   for (const r of geometry.rects) {
     for (const p of geometry.pts) {

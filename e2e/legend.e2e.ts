@@ -49,6 +49,23 @@ test("legend shows its five rows and toggles open and closed", async ({
   await expect(legend.locator("ul")).toBeVisible();
 });
 
+test("the search dropdown stacks above the legend", async ({ page }) => {
+  await openOttoTree(page);
+  // Typing a query opens the dropdown; its stacking order must sit above
+  // the floating legend so it never hides under it.
+  await page.locator("#person-search").fill("Otto");
+  await expect(page.locator("#search-results button").first()).toBeVisible();
+  const z = await page.evaluate(() => ({
+    dropdown: Number(
+      getComputedStyle(document.querySelector("#search-results")!).zIndex,
+    ),
+    legend: Number(
+      getComputedStyle(document.querySelector("#tree-legend")!).zIndex,
+    ),
+  }));
+  expect(z.dropdown).toBeGreaterThan(z.legend);
+});
+
 test("legend only takes pointer events on its own card", async ({ page }) => {
   await openOttoTree(page);
   const legend = page.locator("#tree-legend");

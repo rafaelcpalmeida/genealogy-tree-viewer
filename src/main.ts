@@ -28,6 +28,8 @@ const searchResults = document.querySelector<HTMLElement>("#search-results")!;
 const treeEl = document.querySelector<HTMLElement>("#tree-container")!;
 const zoomInBtn = document.querySelector<HTMLButtonElement>("#zoom-in")!;
 const zoomOutBtn = document.querySelector<HTMLButtonElement>("#zoom-out")!;
+const zoomFitBtn = document.querySelector<HTMLButtonElement>("#zoom-fit")!;
+const mapHint = document.querySelector<HTMLElement>("#map-hint")!;
 const modeDiagramBtn = document.querySelector<HTMLButtonElement>(
   "#tree-mode-diagram",
 )!;
@@ -127,6 +129,8 @@ tabTreeBtn.addEventListener("click", () => showTab("tree"));
 // synthetic key events that its keydown handler already processes.
 zoomInBtn.addEventListener("click", () => dispatchTreeZoomKey("+"));
 zoomOutBtn.addEventListener("click", () => dispatchTreeZoomKey("-"));
+// Fit re-applies the whole-tree fit (the "0" key path) on any width.
+zoomFitBtn.addEventListener("click", () => dispatchTreeZoomKey("0"));
 
 function dispatchTreeZoomKey(key: string): void {
   treeEl.querySelector<SVGSVGElement>("svg")?.dispatchEvent(
@@ -348,6 +352,9 @@ function redraw(places: MapPlace[] = currentPlaces, resetView = false): void {
   // resetView only for a new file; marker updates keep the current view.
   currentMap = renderMap(mapEl, places, { resetView });
   renderList(listEl, places);
+  // Blank-map hint: shown once geocoding resolved nothing, hidden again as
+  // soon as a marker exists.
+  mapHint.hidden = places.some((p) => p.latLon !== null);
 }
 
 function renderList(

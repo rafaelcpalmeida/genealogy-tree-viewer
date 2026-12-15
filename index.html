@@ -36,7 +36,11 @@
     </header>
     <main>
       <section id="map-panel">
-        <div id="map"></div>
+        <div id="map">
+          <div id="map-hint" hidden>
+            No places resolved — tiles and geocoding need network.
+          </div>
+        </div>
         <aside class="card">
           <h2>Places</h2>
           <ul id="places-list"></ul>
@@ -55,6 +59,9 @@
           <div class="tree-controls" role="group" aria-label="Zoom">
             <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
             <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+            <button id="zoom-fit" type="button" aria-label="Fit tree to view">
+              Fit
+            </button>
           </div>
           <div id="tree-container"></div>
           <details id="tree-legend" open>
