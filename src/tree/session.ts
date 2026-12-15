@@ -209,7 +209,7 @@ export function rovingTarget(
 
 let instructionsSeq = 0;
 
-/** Unique id per renderTree call, so multiple trees don't collide. */
+/** Unique id per render, so multiple trees don't collide. */
 export function nextInstructionsId(): string {
   return `tree-keyboard-instructions-${++instructionsSeq}`;
 }
@@ -262,9 +262,10 @@ export interface TreeSessionDeps {
 
 /**
  * The tree view's interaction module: one small interface over the whole
- * diagram. All interaction state (transform, drag offsets, pointer map,
- * dragging, click suppression, roving tabindex, focused id) lives in the
- * session; the SVG is an implementation detail the session drives.
+ * diagram. Interaction state (transform, drag offsets, pointer map,
+ * dragging, click suppression, roving tabindex, focused id) is owned by
+ * the module and rebuilt per render; the SVG is an implementation detail
+ * the session drives.
  */
 export interface TreeSession {
   /**
@@ -277,6 +278,8 @@ export interface TreeSession {
   render(diagram: KinshipDiagram, data?: GedcomData, mode?: TreeMode): void;
   /** Mark a person selected (aria-pressed) and notify the app. */
   select(id: string): void;
+  /** Focus the node in the tab order (the roving tabindex). */
+  focusRoving(): void;
   /** Zoom in about the viewport centre. */
   zoomIn(): void;
   /** Zoom out about the viewport centre. */
@@ -330,6 +333,16 @@ export function createSession(
     const { width, height } = getView();
     transform = fitTransform(fitRects, width, height);
     applyTransform();
+  }
+
+  /** Focus the roving node, e.g. to land keyboard focus after opening a tree. */
+  function focusRoving(): void {
+    for (const nodeEl of nodeEls.values()) {
+      if (nodeEl.getAttribute("tabindex") === "0") {
+        nodeEl.focus();
+        return;
+      }
+    }
   }
 
   function render(
@@ -884,6 +897,7 @@ export function createSession(
   return {
     render,
     select,
+    focusRoving,
     zoomIn: () => zoomAtCenter(1.1),
     zoomOut: () => zoomAtCenter(1 / 1.1),
     fit,

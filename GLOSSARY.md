@@ -21,6 +21,7 @@ code that defines them.
   as ahnentafel ancestor rows above, and the root plus every non-ancestor
   below them.
 - **TreeSession**: the tree view's interaction module (`src/tree/session.ts`):
-  one small interface (render, select, zoomIn, zoomOut, fit, destroy) that owns
-  all interaction state — transform, drag offsets, pointers, click
-  suppression, roving tabindex — with the SVG as a driven adapter.
+  one small interface (render, select, focusRoving, zoomIn, zoomOut, fit,
+  destroy); the module owns all interaction state — transform, drag offsets,
+  pointers, click suppression, roving tabindex — rebuilt per render, with the
+  SVG as a driven adapter.
