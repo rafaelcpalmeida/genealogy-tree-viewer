@@ -12,7 +12,7 @@ import {
 import { renderMap, type MapPlace } from "./map/mapview";
 import { collectPlaces, groupPlaces } from "./map/places";
 import { buildKinship } from "./tree/kinship";
-import { renderTree, type TreeMode } from "./tree/treeview";
+import { createSession, type TreeMode } from "./tree/session";
 
 document.title = "Genealogy Tree Viewer";
 
@@ -54,6 +54,13 @@ let loadCount = 0;
 let currentRootId: string | null = null;
 let treeMode: TreeMode = "diagram";
 
+// One tree session for the panel; drawTree() re-renders it on every
+// root/mode change, and the zoom buttons call its real methods.
+const treeSession = createSession(treeEl, {
+  onSelect: (id) => renderPersonPanel(id),
+  onFocus: (id) => drawTree(id), // Focus here / double-click re-roots.
+});
+
 // The demo's cold-open root (Thomas Weber's blood line, the tree the core
 // stage examined). The tree is the moment: the demo opens on the Tree tab
 // instead of waiting for a selection.
@@ -64,7 +71,7 @@ async function loadGedcom(text: string, isDemo = false): Promise<void> {
 
   gedcom = parseGedcom(text);
   // Clear stale diagrams and search state from a previously loaded file.
-  treeEl.textContent = "";
+  treeSession.destroy();
   personPanel.textContent = "";
   searchInput.value = "";
   searchResults.textContent = "";
@@ -124,19 +131,12 @@ void loadGedcom(demoGed, true);
 tabMapBtn.addEventListener("click", () => showTab("map"));
 tabTreeBtn.addEventListener("click", () => showTab("tree"));
 
-// Zoom buttons: same transform path as the keyboard zoom, about the
-// viewport centre. renderTree owns the transform, so the buttons dispatch
-// synthetic key events that its keydown handler already processes.
-zoomInBtn.addEventListener("click", () => dispatchTreeZoomKey("+"));
-zoomOutBtn.addEventListener("click", () => dispatchTreeZoomKey("-"));
+// Zoom buttons: the session's real zoom methods, about the viewport
+// centre — the same path the +/− keys take.
+zoomInBtn.addEventListener("click", () => treeSession.zoomIn());
+zoomOutBtn.addEventListener("click", () => treeSession.zoomOut());
 // Fit re-applies the whole-tree fit (the "0" key path) on any width.
-zoomFitBtn.addEventListener("click", () => dispatchTreeZoomKey("0"));
-
-function dispatchTreeZoomKey(key: string): void {
-  treeEl.querySelector<SVGSVGElement>("svg")?.dispatchEvent(
-    new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
-  );
-}
+zoomFitBtn.addEventListener("click", () => treeSession.fit());
 
 function showTab(tab: "map" | "tree"): void {
   const onMap = tab === "map";
@@ -216,20 +216,17 @@ function openTree(personId: string): void {
 function drawTree(personId: string): void {
   if (!gedcom) return;
   currentRootId = personId;
-  // Fill the panel first: renderTree measures the container, and on phones
-  // the panel's height decides how much the diagram gets.
+  // Fill the panel first: the session measures the container, and on
+  // phones the panel's height decides how much the diagram gets.
   renderPersonPanel(personId);
-  renderTree(
-    treeEl,
-    // Diagram mode draws the clean blood-line spine; pyramid mode keeps the
-    // whole connected family.
+  treeSession.render(
+    // Diagram mode draws the clean blood-line spine; pyramid mode keeps
+    // the whole connected family.
     buildKinship(
       gedcom,
       personId,
       treeMode === "diagram" ? "spine" : "family",
     ),
-    (id) => renderPersonPanel(id),
-    (id) => drawTree(id), // Focus here / double-click re-roots the diagram.
     gedcom,
     treeMode,
   );
