@@ -174,6 +174,8 @@ searchInput.addEventListener("input", () => {
       // Picking a result closes the dropdown (#search-results hides when empty).
       searchResults.textContent = "";
       openTree(person.id);
+      // Mark the opened root as selected, like clicking its card does.
+      treeSession.select(person.id);
     });
     li.append(button);
     searchResults.append(li);
@@ -210,7 +212,7 @@ function openTree(personId: string): void {
   showTab("tree");
   drawTree(personId);
   // Land focus in the diagram so arrow keys work right after selection.
-  treeEl.querySelector<SVGGraphicsElement>('[tabindex="0"]')?.focus();
+  treeSession.focusRoving();
 }
 
 function drawTree(personId: string): void {
@@ -337,7 +339,11 @@ function detailLinkList(items: { label: string; id: string }[]): HTMLElement {
     button.type = "button";
     button.textContent = item.label;
     button.dataset.personId = item.id;
-    button.addEventListener("click", () => drawTree(item.id));
+    button.addEventListener("click", () => {
+      drawTree(item.id);
+      // Mark the new root as selected, like clicking its card does.
+      treeSession.select(item.id);
+    });
     li.append(button);
     ul.append(li);
   }

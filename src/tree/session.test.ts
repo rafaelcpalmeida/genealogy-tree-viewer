@@ -268,7 +268,7 @@ describe("initialTransform", () => {
 });
 
 describe("nextInstructionsId", () => {
-  it("returns unique ids for successive renderTree calls", () => {
+  it("returns unique ids for successive renders", () => {
     const first = nextInstructionsId();
     const second = nextInstructionsId();
     expect(first).not.toBe(second);
@@ -792,6 +792,25 @@ describe("TreeSession interface", () => {
     // ...but the next plain click selects.
     kid.dispatch("click");
     expect(selected).toEqual(["kid"]);
+  });
+
+  it("a re-render cancels a pending drag redraw", () => {
+    const { container, session } = setupSession();
+    session.render(STUB_DIAGRAM);
+    const kid = groupFor(container, "Kid");
+    // Start a node drag: the move schedules a redraw for the next frame...
+    kid.dispatch("pointerdown", { pointerId: 7, clientX: 200, clientY: 300 });
+    kid.dispatch("pointermove", { pointerId: 7, clientX: 260, clientY: 300 });
+    expect(rafQueue).toHaveLength(1);
+    // ...but re-rendering first drops it; the cold render redrew once itself.
+    session.render(STUB_DIAGRAM);
+    expect(rafQueue).toHaveLength(0);
+    const freshKid = groupFor(container, "Kid");
+    const freshTransform = freshKid.getAttribute("transform");
+    // The frame boundary must not run the stale drag redraw...
+    flushFrames();
+    // ...so the card stays where the fresh render put it: one redraw, no more.
+    expect(freshKid.getAttribute("transform")).toBe(freshTransform);
   });
 
   it("a plain click selects the node", () => {
