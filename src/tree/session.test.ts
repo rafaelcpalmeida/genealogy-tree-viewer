@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { KinshipNode } from "./kinship";
+import type { KinshipDiagram, KinshipNode } from "./kinship";
 import { NODE_W, familyBusPlan, type PositionedNode } from "./layout";
 import {
   MAX_SCALE,
   MIN_SCALE,
   PHONE_OPEN_SCALE,
   applyOffsets,
+  createSession,
   fitTransform,
   initialTransform,
   nextInstructionsId,
@@ -19,7 +20,7 @@ import {
   zoomAtPoint,
   type DragOffset,
   type RovingNode,
-} from "./treeview";
+} from "./session";
 
 function node(
   id: string,
@@ -416,5 +417,432 @@ describe("applyOffsets", () => {
     expect(basePlan.direct[0].x).toBe(NODE_W / 2);
     expect(dragPlan.direct).toHaveLength(0);
     expect(dragPlan.buses[0].drops[0].x).toBe(100 + NODE_W / 2);
+  });
+});
+// ---- Session interface tests ---------------------------------------------
+// jsdom is not a dependency here, so these tests drive the session through
+// a hand-rolled stub covering exactly the DOM surface the session uses;
+// browser-level behaviour stays in the e2e suite.
+
+interface StubEvent {
+  type: string;
+  pointerId?: number;
+  clientX?: number;
+  clientY?: number;
+  key?: string;
+  deltaY?: number;
+  preventDefault(): void;
+  stopPropagation(): void;
+}
+
+type StubEventInit = Partial<
+  Pick<StubEvent, "pointerId" | "clientX" | "clientY" | "key" | "deltaY">
+>;
+
+class StubElement {
+  readonly tagName: string;
+  readonly attrs = new Map<string, string>();
+  readonly style: Record<string, string> = {};
+  readonly children: StubElement[] = [];
+  readonly listeners = new Map<string, Array<(e: StubEvent) => void>>();
+  readonly classes = new Set<string>();
+  parent: StubElement | null = null;
+  text = "";
+  clientWidth = 800;
+  clientHeight = 600;
+
+  constructor(tagName: string) {
+    this.tagName = tagName;
+  }
+
+  readonly classList = {
+    add: (name: string) => this.classes.add(name),
+    remove: (name: string) => this.classes.delete(name),
+  };
+
+  setAttribute(name: string, value: string): void {
+    this.attrs.set(name, value);
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attrs.get(name) ?? null;
+  }
+
+  set textContent(value: string) {
+    this.text = value;
+    // Clearing text drops children, like the real DOM.
+    if (value === "") this.children.length = 0;
+  }
+
+  get textContent(): string {
+    return this.text;
+  }
+
+  append(...nodes: StubElement[]): void {
+    for (const n of nodes) {
+      n.parent = this;
+      this.children.push(n);
+    }
+  }
+
+  addEventListener(type: string, fn: (e: StubEvent) => void): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push(fn);
+    this.listeners.set(type, list);
+  }
+
+  getBoundingClientRect(): DOMRect {
+    return {
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: this.clientWidth,
+      bottom: this.clientHeight,
+      width: this.clientWidth,
+      height: this.clientHeight,
+      toJSON: () => ({}),
+    };
+  }
+
+  setPointerCapture(): void {}
+  releasePointerCapture(): void {}
+
+  focus(): void {
+    const prev = stubDocument.activeElement;
+    if (prev && prev !== this) prev.dispatch("blur");
+    stubDocument.activeElement = this;
+    this.dispatch("focus");
+  }
+
+  /** Dispatch on this element, then bubble to parents unless stopped. */
+  dispatch(type: string, init: StubEventInit = {}): StubEvent {
+    let stopped = false;
+    const e: StubEvent = {
+      type,
+      ...init,
+      preventDefault: () => {},
+      stopPropagation: () => {
+        stopped = true;
+      },
+    };
+    const fire = (node: StubElement | null): void => {
+      if (!node || stopped) return;
+      for (const fn of [...(node.listeners.get(type) ?? [])]) fn(e);
+      fire(node.parent);
+    };
+    fire(this);
+    return e;
+  }
+
+  /** Depth-first search over the subtree, matching on attributes. */
+  findAll(pred: (el: StubElement) => boolean): StubElement[] {
+    const out: StubElement[] = [];
+    const walk = (el: StubElement): void => {
+      if (pred(el)) out.push(el);
+      for (const c of el.children) walk(c);
+    };
+    walk(this);
+    return out;
+  }
+}
+
+const stubDocument = {
+  activeElement: null as StubElement | null,
+  body: new StubElement("body"),
+  createElement: (tag: string): StubElement => new StubElement(tag),
+  createElementNS: (_ns: string, tag: string): StubElement =>
+    new StubElement(tag),
+};
+
+// Install the stub DOM for this file: the session only touches document,
+// window.matchMedia and rAF, all installed here.
+{
+  const g = globalThis as unknown as Record<string, unknown>;
+  g.document = stubDocument;
+  g.window = { matchMedia: () => ({ matches: false }) };
+}
+let rafQueue: FrameRequestCallback[] = [];
+globalThis.requestAnimationFrame = (cb: FrameRequestCallback): number => {
+  rafQueue.push(cb);
+  return rafQueue.length;
+};
+globalThis.cancelAnimationFrame = (): void => {
+  rafQueue = [];
+};
+/** Run pending animation-frame callbacks, like a frame boundary. */
+function flushFrames(): void {
+  const queue = rafQueue;
+  rafQueue = [];
+  for (const cb of queue) cb(0);
+}
+
+function person(id: string, name: string): KinshipNode["person"] {
+  return {
+    id,
+    name,
+    sex: "U",
+    birthPlace: "",
+    birthDate: "",
+    deathPlace: "",
+    deathDate: "",
+    familyAsChild: "",
+    familiesAsSpouse: [],
+  };
+}
+
+// Root + spouse on generation 0, one child below: small enough to assert
+// on, with a spouse link and parent-child edges for the redraw path.
+const STUB_DIAGRAM: KinshipDiagram = {
+  nodes: [
+    { id: "root", person: person("root", "Root Person"), generation: 0, role: "root" },
+    { id: "spouse", person: person("spouse", "Spouse Person"), generation: 0, role: "spouse" },
+    { id: "kid", person: person("kid", "Kid Person"), generation: 1, role: "descendant" },
+  ],
+  edges: [
+    { from: "root", to: "spouse", kind: "spouse" },
+    { from: "kid", to: "root", kind: "parent" },
+    { from: "kid", to: "spouse", kind: "parent" },
+  ],
+};
+
+function setupSession(): {
+  container: StubElement;
+  session: ReturnType<typeof createSession>;
+  selected: string[];
+  focused: string[];
+} {
+  rafQueue = [];
+  stubDocument.activeElement = null;
+  stubDocument.body.classes.clear();
+  const container = new StubElement("div");
+  const selected: string[] = [];
+  const focused: string[] = [];
+  const session = createSession(container as unknown as HTMLElement, {
+    onSelect: (id) => selected.push(id),
+    onFocus: (id) => focused.push(id),
+  });
+  return { container, session, selected, focused };
+}
+
+function svgOf(container: StubElement): StubElement {
+  const svg = container.children.find((c) => c.tagName === "svg");
+  if (!svg) throw new Error("no svg rendered");
+  return svg;
+}
+
+function viewportOf(container: StubElement): StubElement {
+  return svgOf(container).children[0];
+}
+
+function nodeGroups(container: StubElement): StubElement[] {
+  return svgOf(container).findAll((el) => el.attrs.get("role") === "button");
+}
+
+function groupFor(container: StubElement, id: string): StubElement {
+  const g = nodeGroups(container).find((el) =>
+    (el.attrs.get("aria-label") ?? "").startsWith(id),
+  );
+  if (!g) throw new Error(`no node group for ${id}`);
+  return g;
+}
+
+function viewTransform(viewport: StubElement): {
+  x: number;
+  y: number;
+  scale: number;
+} {
+  const m = /translate\(([-\d.]+) ([-\d.]+)\) scale\(([\d.]+)\)/.exec(
+    viewport.getAttribute("transform") ?? "",
+  );
+  if (!m) throw new Error("no viewport transform");
+  return { x: Number(m[1]), y: Number(m[2]), scale: Number(m[3]) };
+}
+
+describe("TreeSession interface", () => {
+  it("renders nodes with exactly one tabbable node and selects through the interface", () => {
+    const { container, session, selected } = setupSession();
+    session.render(STUB_DIAGRAM);
+    expect(nodeGroups(container)).toHaveLength(3);
+    const tabbable = nodeGroups(container).filter(
+      (g) => g.getAttribute("tabindex") === "0",
+    );
+    expect(tabbable).toHaveLength(1);
+    session.select("kid");
+    expect(selected).toEqual(["kid"]);
+    expect(groupFor(container, "Kid").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(groupFor(container, "Root").getAttribute("aria-pressed")).toBe(
+      "false",
+    );
+  });
+
+  it("zoomIn/zoomOut change the scale and fit() returns to the cold-open fit", () => {
+    const { container, session } = setupSession();
+    session.render(STUB_DIAGRAM);
+    const viewport = viewportOf(container);
+    const opened = viewTransform(viewport).scale;
+    session.zoomIn();
+    expect(viewTransform(viewport).scale).toBeGreaterThan(opened);
+    session.zoomIn();
+    expect(viewTransform(viewport).scale).toBeGreaterThan(opened);
+    session.fit();
+    expect(viewTransform(viewport).scale).toBeCloseTo(opened, 9);
+    session.zoomOut();
+    expect(viewTransform(viewport).scale).toBeLessThan(opened);
+  });
+
+  it("zoom and fit before render are harmless no-ops", () => {
+    const { container, session } = setupSession();
+    session.zoomIn();
+    session.zoomOut();
+    session.fit();
+    // Still usable afterwards.
+    session.render(STUB_DIAGRAM);
+    expect(nodeGroups(container)).toHaveLength(3);
+  });
+
+  it("wheel zoom keeps the world point under the cursor fixed", () => {
+    const { container, session } = setupSession();
+    session.render(STUB_DIAGRAM);
+    const viewport = viewportOf(container);
+    const before = viewTransform(viewport);
+    const px = 250;
+    const py = 180;
+    // Negative deltaY zooms in toward the cursor point.
+    svgOf(container).dispatch("wheel", {
+      clientX: px,
+      clientY: py,
+      deltaY: -100,
+    });
+    const after = viewTransform(viewport);
+    expect(after.scale).toBeGreaterThan(before.scale);
+    // The world point under the cursor did not move on screen.
+    const wx = (px - before.x) / before.scale;
+    const wy = (py - before.y) / before.scale;
+    expect(wx * after.scale + after.x).toBeCloseTo(px, 6);
+    expect(wy * after.scale + after.y).toBeCloseTo(py, 6);
+  });
+
+  it("pointer drag pans the canvas and pointerup ends it", () => {
+    const { container, session } = setupSession();
+    session.render(STUB_DIAGRAM);
+    const viewport = viewportOf(container);
+    const before = viewTransform(viewport);
+    const svg = svgOf(container);
+    svg.dispatch("pointerdown", { pointerId: 1, clientX: 100, clientY: 100 });
+    svg.dispatch("pointermove", { pointerId: 1, clientX: 140, clientY: 130 });
+    const panned = viewTransform(viewport);
+    expect(panned.x).toBeCloseTo(before.x + 40, 9);
+    expect(panned.y).toBeCloseTo(before.y + 30, 9);
+    expect(panned.scale).toBe(before.scale);
+    // After pointerup, further moves do not pan.
+    svg.dispatch("pointerup", { pointerId: 1 });
+    svg.dispatch("pointermove", { pointerId: 1, clientX: 300, clientY: 300 });
+    expect(viewTransform(viewport).x).toBeCloseTo(panned.x, 9);
+  });
+
+  it("two pointers pinch-zoom about their midpoint", () => {
+    const { container, session } = setupSession();
+    session.render(STUB_DIAGRAM);
+    const viewport = viewportOf(container);
+    const before = viewTransform(viewport);
+    const svg = svgOf(container);
+    svg.dispatch("pointerdown", { pointerId: 1, clientX: 100, clientY: 100 });
+    svg.dispatch("pointerdown", { pointerId: 2, clientX: 200, clientY: 100 });
+    // Fingers apart: distance 100 -> 150 about the midpoint (125, 100).
+    svg.dispatch("pointermove", { pointerId: 1, clientX: 50, clientY: 100 });
+    const pinched = viewTransform(viewport);
+    expect(pinched.scale).toBeGreaterThan(before.scale);
+    // The world point under the pinch midpoint stays put.
+    const wx = (125 - before.x) / before.scale;
+    expect(125 - wx * pinched.scale).toBeCloseTo(pinched.x, 6);
+    svg.dispatch("pointerup", { pointerId: 1 });
+    svg.dispatch("pointerup", { pointerId: 2 });
+  });
+
+  it("a node drag moves the card, keeps the viewport, and suppresses the click", () => {
+    const { container, session, selected } = setupSession();
+    session.render(STUB_DIAGRAM);
+    const viewport = viewportOf(container);
+    const beforeView = viewTransform(viewport);
+    const kid = groupFor(container, "Kid");
+    const beforeTranslate = kid.getAttribute("transform") ?? "";
+    // Node drag: pointer events on the card itself.
+    kid.dispatch("pointerdown", { pointerId: 7, clientX: 200, clientY: 300 });
+    kid.dispatch("pointermove", { pointerId: 7, clientX: 260, clientY: 300 });
+    flushFrames();
+    const afterTranslate = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(
+      kid.getAttribute("transform") ?? "",
+    )!;
+    const beforeBase = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(
+      beforeTranslate,
+    )!;
+    expect(Number(afterTranslate[1])).toBeCloseTo(
+      Number(beforeBase[1]) + 60 / beforeView.scale,
+      6,
+    );
+    // The canvas pan must not have moved.
+    expect(viewTransform(viewport)).toEqual(beforeView);
+    kid.dispatch("pointerup", { pointerId: 7 });
+    // The click that follows a drag is swallowed...
+    kid.dispatch("click");
+    expect(selected).toEqual([]);
+    // ...but the next plain click selects.
+    kid.dispatch("click");
+    expect(selected).toEqual(["kid"]);
+  });
+
+  it("a plain click selects the node", () => {
+    const { container, session, selected } = setupSession();
+    session.render(STUB_DIAGRAM);
+    groupFor(container, "Spouse").dispatch("click");
+    expect(selected).toEqual(["spouse"]);
+  });
+
+  it("double-click focuses (re-roots) the node", () => {
+    const { container, session, focused } = setupSession();
+    session.render(STUB_DIAGRAM);
+    groupFor(container, "Kid").dispatch("dblclick");
+    expect(focused).toEqual(["kid"]);
+  });
+
+  it("arrow keys rove focus and Enter selects the focused node", () => {
+    const { container, session, selected } = setupSession();
+    session.render(STUB_DIAGRAM);
+    const svg = svgOf(container);
+    groupFor(container, "Root").focus();
+    // Focus moved into the tree: the root is the single tabbable node.
+    expect(stubDocument.activeElement?.getAttribute("aria-label")).toContain(
+      "Root Person",
+    );
+    svg.dispatch("keydown", { key: "ArrowRight" });
+    const next = stubDocument.activeElement;
+    expect(next?.getAttribute("aria-label")).toContain("Spouse Person");
+    // Roving tabindex stays on exactly one node.
+    const tabbable = nodeGroups(container).filter(
+      (g) => g.getAttribute("tabindex") === "0",
+    );
+    expect(tabbable).toHaveLength(1);
+    expect(tabbable[0]).toBe(next);
+    // Enter selects the focused person.
+    svg.dispatch("keydown", { key: "Enter" });
+    expect(selected).toEqual(["spouse"]);
+  });
+
+  it("destroy clears the view and the session renders again from cold", () => {
+    const { container, session } = setupSession();
+    session.render(STUB_DIAGRAM);
+    const first = viewTransform(viewportOf(container));
+    session.destroy();
+    expect(container.children).toHaveLength(0);
+    // Zoom/fit after destroy are no-ops, not crashes.
+    session.zoomIn();
+    session.fit();
+    session.render(STUB_DIAGRAM);
+    expect(nodeGroups(container)).toHaveLength(3);
+    // A re-render starts from a fresh cold-open fit, not stale state.
+    expect(viewTransform(viewportOf(container))).toEqual(first);
   });
 });
