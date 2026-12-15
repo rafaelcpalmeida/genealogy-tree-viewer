@@ -744,8 +744,11 @@ export function segmentIntersectsRect(
   return t0 < t1;
 }
 
-/** Vertical clearance below the lower spouse box for an elbow link. */
-export const SPOUSE_ELBOW_CLEARANCE = 12;
+/**
+ * Clearance bands for an elbow link, in tried order: below the lower box,
+ * then above the upper box. The first band with no intersections wins.
+ */
+export const SPOUSE_ELBOW_BANDS = [12, 40, 68, 96, -12, -40] as const;
 
 /**
  * Horizontal-overlap fraction at which deeply overlapping spouse boxes hide
@@ -807,13 +810,14 @@ function elbowIntersectionCount(
 /**
  * Spouse link routing between two placed nodes. Straight horizontal only
  * when both boxes share the same y; every other case is a rounded elbow
- * below the lower box (the links are never diagonal): down the left box's
- * bottom-center, across at a clearance line, up the right box's
- * bottom-center. The clearance tries SPOUSE_ELBOW_CLEARANCE above the max
- * bottom edge, then +28 and +56 more, and takes the first height where
- * neither riser nor the horizontal run intersects any third rect; with no
- * clean height it takes the one with the fewest intersections. The two
- * endpoints' own boxes never count as obstacles. Pure.
+ * (the links are never diagonal). The risers attach at each box's inner
+ * vertical edge — the side facing the partner — so they fall in the gap
+ * between the couple instead of through the card below. Candidate run
+ * heights try SPOUSE_ELBOW_BANDS in order: below the lower box's bottom
+ * edge (+12, +40, +68, +96), then above the upper box's top edge (-12,
+ * -40). Each candidate scores by how many third rects the whole route
+ * intersects; the first zero wins, else the fewest. The two endpoints'
+ * own boxes never count as obstacles. Pure.
  */
 export function spouseLinkRoute(
   left: PositionedNode,
@@ -826,16 +830,22 @@ export function spouseLinkRoute(
     to: { x: right.x, y: right.y + NODE_H / 2 },
   };
   if (left.y === right.y) return straight;
-  const baseY = Math.max(left.y, right.y) + NODE_H;
+  // Inner edges: the side of each box facing the partner.
+  const leftInnerX = left.x + NODE_W;
+  const rightInnerX = right.x;
+  const lowerBottom = Math.max(left.y, right.y) + NODE_H;
+  const upperTop = Math.min(left.y, right.y);
   let best: Point[] = [];
   let fewest = Infinity;
-  for (const extra of [0, 28, 56]) {
-    const clearY = baseY + SPOUSE_ELBOW_CLEARANCE + extra;
+  for (const band of SPOUSE_ELBOW_BANDS) {
+    // Positive bands sit below the lower box; negative above the upper.
+    const below = band > 0;
+    const clearY = below ? lowerBottom + band : upperTop + band;
     const points: Point[] = [
-      { x: left.x + NODE_W / 2, y: left.y + NODE_H },
-      { x: left.x + NODE_W / 2, y: clearY },
-      { x: right.x + NODE_W / 2, y: clearY },
-      { x: right.x + NODE_W / 2, y: right.y + NODE_H },
+      { x: leftInnerX, y: left.y + (below ? NODE_H : 0) },
+      { x: leftInnerX, y: clearY },
+      { x: rightInnerX, y: clearY },
+      { x: rightInnerX, y: right.y + (below ? NODE_H : 0) },
     ];
     const hits = elbowIntersectionCount(points, others);
     if (hits === 0) return { kind: "elbow", points };

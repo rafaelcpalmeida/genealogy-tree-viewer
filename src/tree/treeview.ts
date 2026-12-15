@@ -256,8 +256,8 @@ export type TreeMode = "diagram" | "pyramid";
  * SVG diagram with drag-pan, wheel-zoom (toward the cursor) and two-finger
  * pinch-zoom (about the pinch midpoint).
  * Click a node → onSelect(id); double-click → onFocus(id).
- * Opens centred on the root node at scale 1, so large diagrams stay readable;
- * the "0" key still fits everything.
+ * Opens fitted to the whole tree (scale capped at 1); the "0" key and the
+ * Fit button re-apply that fit at any time.
  * In "pyramid" mode the family-scope diagram is drawn as two blocks:
  * ahnentafel ancestor rows above, and the root plus every non-ancestor below
  * them; `data` is required there for FAMC parent order.
@@ -320,8 +320,8 @@ export function renderTree(
     width: NODE_W,
     height: NODE_H,
   }));
-  // Cold-open view: phones fit the whole spine (scale capped at 1); desktop
-  // keeps the centred root at scale 1. The "0" key still fits.
+  // Cold-open view: phones open readable at 0.9 centred on the root; every
+  // other width fits the whole tree. The "0" key / Fit button re-fits.
   const rootNode = positioned.find((p) => p.node.role === "root");
   let transform: Transform = initialTransform(
     fitRects,
@@ -418,7 +418,7 @@ export function renderTree(
     }
     // Spouse links: distinct dashed style between the two nodes. When the
     // straight line would cut through a third person's box (after a drag),
-    // the link routes as an elbow below the lower spouse instead.
+    // the link routes as an elbow with risers in the gap between the couple.
     for (const edge of diagram.edges) {
       if (edge.kind !== "spouse") continue;
       const from = posById.get(edge.from);
@@ -817,10 +817,14 @@ export function renderTree(
   setRoving(rovingId);
 }
 
+/** Phone cold-open scale: readable cards, centred on the root. */
+export const PHONE_OPEN_SCALE = 0.9;
+
 /**
- * Cold-open transform for a fresh tree. Phones fit the whole spine into the
- * container (fitTransform caps scale at 1, never upscaling); every other
- * width centres the root node at scale 1. Pure; the caller reads the
+ * Cold-open transform for a fresh tree. Phones open at a readable
+ * PHONE_OPEN_SCALE centred on the root card (the whole-spine fit made them
+ * illegible); every other width fits the whole tree (fitTransform caps the
+ * scale at 1, so no row is cut mid-card). Pure; the caller reads the
  * viewport and the media query.
  */
 export function initialTransform(
@@ -830,13 +834,14 @@ export function initialTransform(
   height: number,
   phone: boolean,
 ): Transform {
-  if (phone) return fitTransform(rects, width, height);
-  if (!root) return { x: 0, y: 0, scale: 1 };
-  return {
-    scale: 1,
-    x: width / 2 - (root.x + NODE_W / 2),
-    y: height / 2 - (root.y + NODE_H / 2),
-  };
+  if (phone && root) {
+    return {
+      scale: PHONE_OPEN_SCALE,
+      x: width / 2 - (root.x + NODE_W / 2) * PHONE_OPEN_SCALE,
+      y: height / 2 - (root.y + NODE_H / 2) * PHONE_OPEN_SCALE,
+    };
+  }
+  return fitTransform(rects, width, height);
 }
 
 /**

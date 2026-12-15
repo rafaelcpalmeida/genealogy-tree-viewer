@@ -450,6 +450,36 @@ li[data-status="warn"] .badge {
   line-height: 1;
 }
 
+/* The Fit button carries a word, not a glyph: keep it text-sized. */
+#zoom-fit {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+/* Blank-map hint: one line floating over the map while tiles and
+   geocoding resolve nothing; hidden as soon as a marker exists. */
+.map-hint {
+  position: absolute;
+  top: var(--space-2);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 800; /* above the Leaflet panes and popups */
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+  color: var(--ink-soft);
+  font-size: 0.875rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.map-hint[hidden] {
+  display: none;
+}
+
 /* Person search lives in the toolbar; results drop down under the input. */
 .person-search {
   position: relative;
@@ -474,7 +504,9 @@ li[data-status="warn"] .badge {
   top: calc(100% + var(--space-1));
   left: 0;
   right: 0;
-  z-index: 1000; /* above the Leaflet panes when the dropdown overlaps */
+  /* Above the Leaflet panes and the tree legend (z-index 1) when the
+     dropdown overlaps them. */
+  z-index: 2000;
   max-height: 10rem;
   overflow-y: auto;
   display: flex;

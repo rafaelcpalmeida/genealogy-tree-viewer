@@ -37,3 +37,21 @@ test("zoom-out button shrinks the tree transform scale", async ({ page }) => {
   await page.locator("#zoom-out").click();
   expect(await treeScale(page)).toBeLessThan(before);
 });
+
+test("Fit button zooms the tree back out to the whole-tree fit", async ({
+  page,
+}) => {
+  // The cold open already fits the tree; zooming in and then pressing Fit
+  // must return to a smaller scale than the zoomed-in view.
+  const opened = await treeScale(page);
+  await page.locator("#zoom-in").click();
+  await page.locator("#zoom-in").click();
+  const zoomed = await treeScale(page);
+  expect(zoomed).toBeGreaterThan(opened);
+  await page.locator("#zoom-fit").click();
+  const fitted = await treeScale(page);
+  expect(fitted).toBeLessThan(zoomed);
+  // Fitting twice is stable: the whole tree stays in view, no row cut.
+  await page.locator("#zoom-fit").click();
+  expect(await treeScale(page)).toBeCloseTo(fitted, 6);
+});

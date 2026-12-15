@@ -927,7 +927,7 @@ describe("spouseLinkRoute", () => {
     }
   });
 
-  it("routes an elbow instead of a diagonal when the rows differ", () => {
+  it("routes an elbow with inner-edge risers when the rows differ", () => {
     // Different y, nothing in the way: the link is still never diagonal —
     // only same-row couples get a straight line.
     const left = placed("A", 0, 100);
@@ -935,20 +935,22 @@ describe("spouseLinkRoute", () => {
     const route = spouseLinkRoute(left, right, [left, right]);
     expect(route.kind).toBe("elbow");
     if (route.kind !== "elbow") return;
-    // Down the left box's bottom-center, across below both boxes, up the
-    // right box's bottom-center; clearance = max bottom edge + 12.
+    // The risers attach at the inner vertical edges (the sides facing the
+    // partner: left box's right edge at x=200, right box's left edge at
+    // x=300), so they fall in the gap between the couple; the run sits one
+    // clearance below the lower box's bottom edge.
     expect(route.points).toEqual([
-      { x: 100, y: 176 },
-      { x: 100, y: 188 },
-      { x: 400, y: 188 },
-      { x: 400, y: 76 },
+      { x: 200, y: 176 },
+      { x: 200, y: 188 },
+      { x: 300, y: 188 },
+      { x: 300, y: 76 },
     ]);
   });
 
   it("drops the elbow run below a third box sitting under it", () => {
     // Left (0,100), right (500,0): the default run at y=188 would cut
-    // through D at (250,160)-(450,236); the +40 clearance (run at y=216)
-    // still cuts it, so the +68 clearance (run at y=244) is the first clean.
+    // through D at (250,160)-(450,236); the +40 band (run at y=216) still
+    // cuts it, so the +68 band (run at y=244) is the first clean.
     const left = placed("A", 0, 100);
     const right = placed("B", 500, 0);
     const under = placed("D", 250, 160);
@@ -956,10 +958,10 @@ describe("spouseLinkRoute", () => {
     expect(route.kind).toBe("elbow");
     if (route.kind !== "elbow") return;
     expect(route.points).toEqual([
-      { x: 100, y: 176 },
-      { x: 100, y: 244 },
-      { x: 600, y: 244 },
-      { x: 600, y: 76 },
+      { x: 200, y: 176 },
+      { x: 200, y: 244 },
+      { x: 500, y: 244 },
+      { x: 500, y: 76 },
     ]);
   });
 
@@ -973,29 +975,66 @@ describe("spouseLinkRoute", () => {
     expect(route.kind).toBe("elbow");
     if (route.kind !== "elbow") return;
     expect(route.points).toEqual([
-      { x: 100, y: 176 },
-      { x: 100, y: 244 },
-      { x: 600, y: 244 },
-      { x: 600, y: 76 },
+      { x: 200, y: 176 },
+      { x: 200, y: 244 },
+      { x: 500, y: 244 },
+      { x: 500, y: 76 },
+    ]);
+  });
+
+  it("routes above the upper box when every below band is blocked", () => {
+    // Left (0,100), right (300,0) with C at (150,140)-(350,216): every
+    // below band's run or riser cuts C, while the -12 band above the upper
+    // box's top edge is clean.
+    const left = placed("A", 0, 100);
+    const right = placed("B", 300, 0);
+    const blocker = placed("C", 150, 140);
+    const route = spouseLinkRoute(left, right, [left, right, blocker]);
+    expect(route.kind).toBe("elbow");
+    if (route.kind !== "elbow") return;
+    expect(route.points).toEqual([
+      { x: 200, y: 100 },
+      { x: 200, y: -12 },
+      { x: 300, y: -12 },
+      { x: 300, y: 0 },
+    ]);
+  });
+
+  it("keeps the first band when no band is clean", () => {
+    // C1 blocks every below band's run or riser; C2 blocks the above
+    // bands' left riser. Every band scores one intersection, so the tie
+    // keeps the first band (+12 below the lower box).
+    const left = placed("A", 0, 100);
+    const right = placed("B", 300, 0);
+    const below = placed("C", 100, 150);
+    const above = placed("D", 50, 20);
+    const route = spouseLinkRoute(left, right, [left, right, below, above]);
+    expect(route.kind).toBe("elbow");
+    if (route.kind !== "elbow") return;
+    expect(route.points).toEqual([
+      { x: 200, y: 176 },
+      { x: 200, y: 188 },
+      { x: 300, y: 188 },
+      { x: 300, y: 76 },
     ]);
   });
 
   it("routes an elbow below the lower box when a third box blocks", () => {
     // Left spouse dragged down; the straight side-to-side line would cut
-    // through the middle box.
+    // through the middle box. Every band intersects C's box here (the
+    // inner-edge risers pass it), and the tie keeps the first band: the
+    // run one clearance below the lower box.
     const left = placed("A", 0, 100);
     const right = placed("B", 300, 0);
     const blocker = placed("C", 120, 40);
     const route = spouseLinkRoute(left, right, [left, right, blocker]);
     expect(route.kind).toBe("elbow");
     if (route.kind !== "elbow") return;
-    // Down the left box's bottom-center, across below both boxes, up the
-    // right box's bottom-center; clearance = max bottom edge + 12.
     expect(route.points).toEqual([
-      { x: 100, y: 176 },
-      { x: 100, y: 188 },
-      { x: 400, y: 188 },
-      { x: 400, y: 76 },
+      { x: 200, y: 176 },
+      { x: 200, y: 188 },
+      { x: 300, y: 188 },
+      { x: 300, y: 76 },
     ]);
   });
 

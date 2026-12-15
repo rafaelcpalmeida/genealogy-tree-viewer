@@ -55,34 +55,35 @@ test("the legend starts collapsed on the phone viewport", async ({
   await expect(legend.locator("ul")).toBeVisible();
 });
 
-test("cold open fits the whole spine on the phone viewport", async ({
+test("cold open on the phone viewport is readable and centred on the root", async ({
   page,
 }) => {
-  // The demo root's spine is taller than the phone viewport: the cold open
-  // must fit it all (scale < 1) instead of showing mostly one root card.
-  const inside = await page.evaluate(() => {
-    const c = document.querySelector("#tree-container")!.getBoundingClientRect();
-    const cards = document.querySelectorAll(
-      '#tree-container svg g[role="button"]',
-    );
-    if (cards.length === 0) return null;
-    for (const card of cards) {
-      const r = card.getBoundingClientRect();
-      if (r.x < c.x - 1 || r.y < c.y - 1 || r.right > c.right + 1 || r.bottom > c.bottom + 1) {
-        return false;
-      }
-    }
-    return true;
-  });
-  expect(inside).toBe(true);
-  // And the view actually shrank to fit rather than staying at scale 1.
+  // The phone cold open used to fit the whole spine, which made the cards
+  // illegible; it now opens at a readable scale (>= 0.75) centred on the
+  // root card. The Fit button still gives the overview.
   const scale = await page.evaluate(() => {
     const m = /scale\(([^)]+)\)/.exec(
       document.querySelector("#tree-container svg g")?.getAttribute("transform") ?? "",
     );
     return m ? Number(m[1]) : 1;
   });
-  expect(scale).toBeLessThan(1);
+  expect(scale).toBeGreaterThanOrEqual(0.75);
+  expect(scale).toBeLessThanOrEqual(1);
+  // The root card sits fully inside the diagram container.
+  const rootInside = await page.evaluate(() => {
+    const c = document.querySelector("#tree-container")!.getBoundingClientRect();
+    const root = document.querySelector(
+      '#tree-container g[role="button"][tabindex="0"]',
+    )!;
+    const r = root.getBoundingClientRect();
+    return (
+      r.x >= c.x - 1 &&
+      r.y >= c.y - 1 &&
+      r.right <= c.right + 1 &&
+      r.bottom <= c.bottom + 1
+    );
+  });
+  expect(rootInside).toBe(true);
 });
 
 /** No horizontal scrolling: content fits the viewport width. */
